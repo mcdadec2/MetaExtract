@@ -402,6 +402,22 @@ Each phase ends with something shippable and testable.
   MSE capture if the story adapter misses an item.
 - *Exit:* the Phase 0 fixtures pass as unit tests; manual smoke checklist
   passes on live FB/IG at best available quality with audio.
+- **Status: Facebook done; Instagram next.** Built without the Phase 0
+  captures: the adapter follows yt-dlp's Facebook extractor (Relay
+  prefetched data in `data-sjs` scripts; `videoDeliveryLegacyFields`,
+  `videoDeliveryResponseFragment` → `dash_manifests` / `progressive_urls`),
+  and a page-world script reads the initial JSON plus `/api/graphql/` and
+  `/ajax/` responses through fetch/XHR hooks. Instead of HAR captures, the
+  popup's **Copy diagnostic report** gives what Phase 0 was for (where video
+  nodes sat, which formats they had, what the CDN traffic looked like)
+  without URLs, names or captions, so users can share it safely.
+- Each video is one popup entry: DASH qualities (H.264 first), then
+  Facebook's single MP4 files as extra choices; live broadcasts are blocked
+  with a message. The player's `bytestart`/`byteend` range pieces are no
+  longer listed as files.
+- Tested end to end against a local HTTPS fake of `www.facebook.com` and
+  `*.fbcdn.net` (Chrome's resolver points them at it), with feed, reel
+  (XHR), story (fetch) and live pages. Not yet tested on the real site.
 
 **Phase 4: Universal fallbacks**
 - MSE capture with OPFS-backed buffering and explicit init-segment tracking.

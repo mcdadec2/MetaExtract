@@ -5,6 +5,8 @@ export const DEFAULT_FILENAME_TEMPLATE = 'MetaExtract/{site}_{date}_{title}.{ext
 export interface FilenameVars {
   site: string;
   title: string;
+  /** Who posted it, when a site adapter knows. */
+  author?: string;
   /** Saved-at time; rendered as {date} (YYYY-MM-DD) and {time} (HH-MM-SS). */
   date: Date;
   id: string;
@@ -54,6 +56,7 @@ export function renderFilename(template: string, vars: FilenameVars): string {
   const values: Record<string, string> = {
     site: sanitizeField(vars.site) || 'site',
     title: sanitizeField(vars.title) || 'video',
+    author: sanitizeField(vars.author ?? '') || 'unknown',
     date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
     time: `${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`,
     id: sanitizeField(vars.id),

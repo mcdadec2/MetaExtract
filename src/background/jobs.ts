@@ -156,6 +156,7 @@ export class JobManager {
           id: next.id,
           kind: next.candidate.kind as StreamKind,
           manifestUrl: next.candidate.url,
+          manifestText: next.candidate.manifestText,
           renditionId: next.renditionId ?? '',
         },
       });

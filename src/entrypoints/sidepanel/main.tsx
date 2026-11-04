@@ -5,6 +5,7 @@ import '../../assets/base.css';
 import { formatBytes } from '../../lib/format';
 import { ACTIVE_STATES, type Job } from '../../lib/jobs';
 import { sendRequest, type BackgroundEvent } from '../../lib/messages';
+import { displayTitle } from '../../lib/sites/candidate';
 import './style.css';
 
 const STATE_LABEL: Record<Job['state'], string> = {
@@ -33,7 +34,7 @@ function JobRow({ job }: { job: Job }) {
   return (
     <li class="job" data-state={job.state}>
       <div class="title" title={job.filename}>
-        {job.candidate.pageTitle || fileName(job.filename)}
+        {displayTitle(job.candidate) || job.candidate.pageTitle || fileName(job.filename)}
       </div>
       <div class="file">{fileName(job.filename)}</div>
       {job.state === 'downloading' || job.state === 'merging' ? (

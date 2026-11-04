@@ -24,6 +24,14 @@ const EXTENSIONS: Record<string, Classification> = {
   m4s: 'segment',
 };
 
+/**
+ * Pieces of a file fetched with the byte range in the URL (Facebook's
+ * players add bytestart/byteend). Never a whole file, so never listed.
+ */
+export function isRangePiece(url: string): boolean {
+  return /[?&]bytestart=\d+/.test(url) && /[?&]byteend=\d+/.test(url);
+}
+
 export function isHttpUrl(url: string): boolean {
   return url.startsWith('http://') || url.startsWith('https://');
 }

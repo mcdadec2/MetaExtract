@@ -7,7 +7,7 @@ import type { DetectionSource, MediaCandidate } from './types';
 export interface Sidecar {
   schemaVersion: 1;
   site: string;
-  /** post, reel, story, … once site adapters exist; generic pages are 'page'. */
+  /** 'video', 'reel' or 'story' for site videos (Facebook); 'page' for anything else. */
   kind: string;
   postUrl: string | null;
   author: string | null;
@@ -53,18 +53,19 @@ export interface SidecarExtras {
 }
 
 export function buildSidecar(candidate: MediaCandidate, savedAt: Date, extras: SidecarExtras = {}): Sidecar {
+  const site = candidate.site;
   return {
     schemaVersion: 1,
     site: siteName(candidate.pageUrl, candidate.url),
-    kind: 'page',
-    postUrl: candidate.pageUrl ?? null,
-    author: null,
-    title: candidate.pageTitle ?? null,
-    caption: null,
-    publishedAt: null,
-    duration: extras.duration ?? null,
-    width: extras.width ?? null,
-    height: extras.height ?? null,
+    kind: site?.kind ?? 'page',
+    postUrl: site?.postUrl ?? candidate.pageUrl ?? null,
+    author: site?.author ?? null,
+    title: site ? (site.title ?? null) : (candidate.pageTitle ?? null),
+    caption: site?.caption ?? null,
+    publishedAt: site?.publishedAt ?? null,
+    duration: extras.duration ?? site?.duration ?? null,
+    width: extras.width ?? site?.width ?? null,
+    height: extras.height ?? site?.height ?? null,
     videoCodec: extras.videoCodec ?? null,
     audioCodec: extras.audioCodec ?? null,
     expiresAt: null,

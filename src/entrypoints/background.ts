@@ -2,7 +2,7 @@ import { browser, type Browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { withPageHeaders } from '../background/header-rules';
 import { JobManager } from '../background/jobs';
-import { baseMimeType, classifyMedia, totalSize } from '../lib/classify';
+import { baseMimeType, classifyMedia, isRangePiece, totalSize } from '../lib/classify';
 import { fetchText } from '../lib/engine/fetch';
 import { extensionFor, renderFilename } from '../lib/filename';
 import {
@@ -16,10 +16,14 @@ import {
   type Request,
 } from '../lib/messages';
 import { siteName } from '../lib/sidecar';
+import { candidateFromSiteVideo, displayTitle, mergeSiteCandidate } from '../lib/sites/candidate';
+import { buildReport, emptyNetworkCounts, type NetworkCounts } from '../lib/sites/report';
+import type { ExtractStats } from '../lib/sites/types';
+import { validateSiteVideos, validateStats } from '../lib/sites/validate';
 import { loadSettings, onSettingsChanged, type Settings } from '../lib/settings';
 import { mediaId, TabMediaStore, type StoreSnapshot } from '../lib/store';
 import { inspectStream, type StreamKind } from '../lib/streams/inspect';
-import { BLOCK_MESSAGES } from '../lib/streams/types';
+import { BLOCK_MESSAGES, type Rendition, type StreamInfo } from '../lib/streams/types';
 import type { MediaCandidate } from '../lib/types';
 
 const SNAPSHOT_KEY = 'media';
@@ -42,6 +46,10 @@ export default defineBackground(() => {
   onSettingsChanged((changed) => {
     settings = changed;
   });
+
+  // For the diagnostic report only; fine to lose when the worker restarts.
+  const siteStats = new Map<number, ExtractStats>();
+  const networkCounts = new Map<number, NetworkCounts>();
 
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
   function persist() {
@@ -86,9 +94,22 @@ export default defineBackground(() => {
 
     // A new top-level document starts a fresh list (a media file opened
     // directly in the tab is the exception: it's both).
-    if (details.type === 'main_frame' && store.clear(details.tabId)) changed(details.tabId);
+    if (details.type === 'main_frame') {
+      siteStats.delete(details.tabId);
+      networkCounts.delete(details.tabId);
+      if (store.clear(details.tabId)) changed(details.tabId);
+    }
 
-    if (!kind || kind === 'segment') return;
+    // For the diagnostic report: what Facebook's player fetched.
+    if (/(^|\.)fbcdn\.net$/.test(new URL(details.url).hostname) && details.type !== 'main_frame') {
+      const counts = networkCounts.get(details.tabId) ?? emptyNetworkCounts();
+      if (isRangePiece(details.url)) counts.rangePieces++;
+      else if (kind) counts.files++;
+      else counts.other++;
+      networkCounts.set(details.tabId, counts);
+    }
+
+    if (!kind || kind === 'segment' || isRangePiece(details.url)) return;
     if (details.statusCode >= 400) return;
     const size = totalSize(headers);
     if (kind === 'progressive' && size !== undefined && size < settings.minSizeKB * 1024) return;
@@ -126,29 +147,51 @@ export default defineBackground(() => {
     return candidate;
   }
 
+  /** Single files (Facebook's HD/SD MP4s) as extra quality choices, after the stream's own. */
+  function fileChoices(candidate: MediaCandidate): Rendition[] {
+    return (candidate.files ?? []).map((file, i) => ({ id: `file:${i}`, label: file.label }));
+  }
+
   // Manifests are read when the popup lists them, not on detection, so
   // pages the user never asks about cost no extra requests.
   const inspecting = new Set<string>();
   function inspectStreams(tabId: number) {
     for (const candidate of store.list(tabId)) {
       const key = `${tabId}:${candidate.id}`;
-      if (candidate.kind === 'progressive' || candidate.stream || candidate.streamError || inspecting.has(key)) continue;
+      if (candidate.stream || candidate.streamError || inspecting.has(key)) continue;
+      if (candidate.kind === 'progressive') {
+        // Several single files (HD, SD) make a choice too.
+        if ((candidate.files?.length ?? 0) > 1) {
+          store.update(tabId, candidate.id, { stream: { renditions: fileChoices(candidate), childUrls: [] } });
+          changed(tabId);
+        }
+        continue;
+      }
       inspecting.add(key);
+      const read = (url: string) =>
+        candidate.manifestText !== undefined && url === candidate.url
+          ? Promise.resolve(candidate.manifestText)
+          : fetchText(fetch, url, AbortSignal.timeout(INSPECT_TIMEOUT_MS));
       void withPageInfo(tabId, candidate)
         .then(() =>
           withPageHeaders(candidate.pageUrl, candidate.url, () =>
-            inspectStream(candidate.kind as StreamKind, candidate.url, (url) =>
-              fetchText(fetch, url, AbortSignal.timeout(INSPECT_TIMEOUT_MS)),
-            ),
+            inspectStream(candidate.kind as StreamKind, candidate.url, read),
           ),
         )
         .then(
-          (stream) => store.update(tabId, candidate.id, { stream }),
-          (error: unknown) =>
-            store.update(tabId, candidate.id, {
-              streamError: `Couldn’t read this stream: ${error instanceof Error ? error.message : String(error)}`,
-            }),
+          (stream): Partial<MediaCandidate> => ({
+            stream: stream.blocked ? stream : { ...stream, renditions: [...stream.renditions, ...fileChoices(candidate)] },
+          }),
+          (error: unknown): Partial<MediaCandidate> => {
+            const message = `Couldn’t read this stream: ${error instanceof Error ? error.message : String(error)}`;
+            // The single files may still work when the manifest doesn't.
+            const files = fileChoices(candidate);
+            return files.length > 0
+              ? { stream: { renditions: files, childUrls: [] } satisfies StreamInfo }
+              : { streamError: message };
+          },
         )
+        .then((patch) => store.update(tabId, candidate.id, patch))
         .finally(() => {
           inspecting.delete(key);
           changed(tabId);
@@ -159,17 +202,23 @@ export default defineBackground(() => {
   async function download(tabId: number, id: string, renditionId?: string): Promise<DownloadResult> {
     const found = store.get(tabId, id);
     if (!found) return { ok: false, error: 'This video is no longer listed. Reload the page.' };
-    const candidate = await withPageInfo(tabId, found);
+    if (found.blocked) return { ok: false, error: BLOCK_MESSAGES[found.blocked] };
+    let candidate = await withPageInfo(tabId, found);
+    // A single-file choice on a stream (or among a site video's files) saves that file directly.
+    const choice = renditionId ?? candidate.stream?.renditions[0]?.id;
+    const file = choice?.startsWith('file:') ? candidate.files?.[Number(choice.slice(5))] : undefined;
+    if (file) candidate = { ...candidate, kind: 'progressive', url: file.url, manifestText: undefined, mimeType: 'video/mp4' };
     const isStream = candidate.kind !== 'progressive';
     const filename = renderFilename(settings.filenameTemplate, {
       site: siteName(candidate.pageUrl, candidate.url),
-      title: candidate.pageTitle ?? '',
+      title: displayTitle(candidate) ?? candidate.pageTitle ?? '',
+      author: candidate.site?.author,
       date: new Date(),
-      id: candidate.id,
+      id: candidate.site?.videoId ?? candidate.id,
       ext: isStream ? 'mp4' : extensionFor(candidate.url, candidate.mimeType),
     });
     // Jobs keep their own copy, without the (possibly long) quality list.
-    const snapshot: MediaCandidate = { ...candidate, stream: undefined, streamError: undefined };
+    const snapshot: MediaCandidate = { ...candidate, stream: undefined, streamError: undefined, files: undefined };
     if (!isStream) {
       const job = await jobs.enqueueProgressive(snapshot, filename);
       return job.state === 'failed' ? { ok: false, error: job.error! } : { ok: true, jobId: job.id };
@@ -198,6 +247,31 @@ export default defineBackground(() => {
           addCandidate(tabId, { ...item, id: mediaId(item.url), source: 'dom', detectedAt: Date.now() });
         }
         return;
+      }
+      case 'site/videos': {
+        const tabId = sender.tab?.id;
+        if (tabId === undefined || tabId < 0) return;
+        siteStats.set(tabId, validateStats(message.stats));
+        const pageUrl = sender.tab?.url ?? sender.url ?? '';
+        for (const video of validateSiteVideos(message.videos)) {
+          const incoming = candidateFromSiteVideo(video, pageUrl, sender.tab?.title ?? '');
+          const existing = store.get(tabId, incoming.id);
+          if (!existing) addCandidate(tabId, incoming);
+          else if (store.update(tabId, incoming.id, mergeSiteCandidate(existing, incoming))) changed(tabId);
+        }
+        return;
+      }
+      case 'site/report': {
+        const tab = await browser.tabs.get(message.tabId).catch(() => undefined);
+        return buildReport({
+          version: browser.runtime.getManifest().version,
+          browser: /Chrome\/[\d.]+/.exec(navigator.userAgent)?.[0] ?? navigator.userAgent,
+          pageUrl: tab?.url,
+          stats: siteStats.get(message.tabId),
+          network: networkCounts.get(message.tabId),
+          candidates: store.list(message.tabId),
+          jobs: jobs.list(),
+        });
       }
       case 'jobs/list':
         return jobs.list();

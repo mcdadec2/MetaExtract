@@ -39,7 +39,8 @@ function App() {
             onInput={(e) => update({ filenameTemplate: e.currentTarget.value })}
           />
           <small>
-            Variables: <code>{'{site}'}</code> <code>{'{title}'}</code> <code>{'{date}'}</code>{' '}
+            Variables: <code>{'{site}'}</code> <code>{'{title}'}</code> <code>{'{author}'}</code>{' '}
+            <code>{'{date}'}</code>{' '}
             <code>{'{time}'}</code> <code>{'{id}'}</code> <code>{'{ext}'}</code>. Use <code>/</code> for
             subfolders inside your Downloads folder. Default:{' '}
             <code>{DEFAULT_SETTINGS.filenameTemplate}</code>

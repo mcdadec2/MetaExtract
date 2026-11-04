@@ -5,6 +5,7 @@ import '../../assets/base.css';
 import { estimateSize, formatBytes, formatDuration } from '../../lib/format';
 import { sendRequest, type BackgroundEvent } from '../../lib/messages';
 import { openDownloadsPanel } from '../../lib/side-panel';
+import { displayTitle } from '../../lib/sites/candidate';
 import { BLOCK_MESSAGES } from '../../lib/streams/types';
 import type { MediaCandidate } from '../../lib/types';
 import './style.css';
@@ -27,15 +28,33 @@ function displayName(url: string): string {
   }
 }
 
+const SOURCE_LABEL: Record<MediaCandidate['source'], string> = {
+  site: 'page data',
+  network: 'network',
+  dom: 'page',
+};
+
+interface Target {
+  tabId?: number;
+  windowId?: number;
+  url?: string;
+}
+
 /** The popup lists the active tab; `?tabId=` lets tests open it as a page. */
-async function targetTab(): Promise<{ tabId?: number; windowId?: number }> {
+async function targetTab(): Promise<Target> {
   const param = new URLSearchParams(location.search).get('tabId');
-  if (param) {
-    const tab = await browser.tabs.get(Number(param)).catch(() => undefined);
-    return { tabId: Number(param), windowId: tab?.windowId };
+  const tab = param
+    ? await browser.tabs.get(Number(param)).catch(() => undefined)
+    : (await browser.tabs.query({ active: true, currentWindow: true }))[0];
+  return { tabId: param ? Number(param) : tab?.id, windowId: tab?.windowId, url: tab?.url };
+}
+
+function isFacebook(url: string | undefined): boolean {
+  try {
+    return /(^|\.)facebook\.com$/.test(new URL(url ?? '').hostname);
+  } catch {
+    return false;
   }
-  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  return { tabId: tab?.id, windowId: tab?.windowId };
 }
 
 /** What a stream row can offer: a quality picker, or why not. */
@@ -49,15 +68,21 @@ function streamState(item: MediaCandidate): { note?: string; error?: string; rea
 function MediaRow({ item, tabId, windowId }: { item: MediaCandidate; tabId: number; windowId?: number }) {
   const [status, setStatus] = useState<RowStatus>();
   const isStream = item.kind !== 'progressive';
-  const stream = isStream ? streamState(item) : { ready: true };
+  const stream: { note?: string; error?: string; ready: boolean } = item.blocked
+    ? { error: BLOCK_MESSAGES[item.blocked], ready: false }
+    : isStream
+      ? streamState(item)
+      : { ready: true };
   const renditions = item.stream?.renditions ?? [];
   const [renditionId, setRenditionId] = useState<string>();
   const chosen = renditions.find((r) => r.id === renditionId) ?? renditions[0];
-  const size = isStream ? estimateSize(chosen?.bandwidth, item.stream?.duration) : item.size;
+  const isFile = chosen?.id.startsWith('file:') ?? false;
+  const size = isStream && !isFile ? estimateSize(chosen?.bandwidth, item.stream?.duration) : isFile ? undefined : item.size;
+  const duration = formatDuration(item.stream?.duration ?? item.site?.duration);
 
   const save = async () => {
     // Streams take a while: show their progress. Must run before any await.
-    if (isStream) openDownloadsPanel(windowId);
+    if (isStream && !isFile) openDownloadsPanel(windowId);
     setStatus({ state: 'adding' });
     const result = await sendRequest({ type: 'media/download', tabId, id: item.id, renditionId: chosen?.id });
     setStatus(result.ok ? { state: 'added' } : { state: 'error', message: result.error });
@@ -66,14 +91,15 @@ function MediaRow({ item, tabId, windowId }: { item: MediaCandidate; tabId: numb
   return (
     <li class="row" data-kind={item.kind}>
       <div class="info">
-        <div class="name" title={item.url}>
-          {displayName(item.url)}
+        <div class="name" title={item.site?.caption ?? item.url}>
+          {displayTitle(item) ?? displayName(item.url)}
         </div>
         <div class="meta">
-          <span class="chip">{KIND_LABEL[item.kind]}</span>
-          <span>{size === undefined ? 'size unknown' : `${isStream ? '~' : ''}${formatBytes(size)}`}</span>
-          {isStream && formatDuration(item.stream?.duration) && <span>{formatDuration(item.stream?.duration)}</span>}
-          <span>found in {item.source === 'network' ? 'network' : 'page'}</span>
+          <span class="chip">{item.site ? `Facebook ${item.site.kind}` : KIND_LABEL[item.kind]}</span>
+          {item.site?.author && <span>{item.site.author}</span>}
+          <span>{size === undefined ? 'size unknown' : `${isStream && !isFile ? '~' : ''}${formatBytes(size)}`}</span>
+          {duration && <span>{duration}</span>}
+          <span>found in {SOURCE_LABEL[item.source]}</span>
         </div>
         {stream.ready && renditions.length > 1 && (
           <select
@@ -112,8 +138,35 @@ function MediaRow({ item, tabId, windowId }: { item: MediaCandidate; tabId: numb
   );
 }
 
+/**
+ * On Facebook, a report of what the extension found, to paste into a bug
+ * report. It holds no URLs, names or captions (see lib/sites/report.ts).
+ */
+function DiagnosticReport({ tabId }: { tabId: number }) {
+  const [report, setReport] = useState<string>();
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    const text = await sendRequest({ type: 'site/report', tabId });
+    setReport(text);
+    setCopied(await navigator.clipboard.writeText(text).then(() => true, () => false));
+  };
+  return (
+    <footer>
+      <a href="#" onClick={(e) => (e.preventDefault(), void copy())}>
+        Copy diagnostic report
+      </a>
+      {report && (
+        <>
+          <span class="note">{copied ? ' Copied. Paste it into your message.' : ' Copy the text below.'}</span>
+          <textarea class="report" readOnly value={report} aria-label="Diagnostic report" />
+        </>
+      )}
+    </footer>
+  );
+}
+
 function App() {
-  const [target, setTarget] = useState<{ tabId?: number; windowId?: number }>();
+  const [target, setTarget] = useState<Target>();
   const [items, setItems] = useState<MediaCandidate[]>();
   const tabId = target?.tabId;
 
@@ -161,6 +214,7 @@ function App() {
           ))}
         </ul>
       )}
+      {tabId !== undefined && isFacebook(target?.url) && <DiagnosticReport tabId={tabId} />}
     </main>
   );
 }

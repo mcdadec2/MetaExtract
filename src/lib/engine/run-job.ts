@@ -23,6 +23,8 @@ export interface StreamJobSpec {
   kind: StreamKind;
   manifestUrl: string;
   renditionId: string;
+  /** The manifest itself, when the page had it inline (Facebook); then `manifestUrl` isn't fetched. */
+  manifestText?: string;
 }
 
 export interface Progress {
@@ -98,7 +100,9 @@ export async function runStreamJob(spec: StreamJobSpec, deps: EngineDeps): Promi
   const outputName = `${spec.id}.mp4`;
   try {
     const plan = await planStream(spec.kind, spec.manifestUrl, spec.renditionId, (url) =>
-      fetchText(deps.fetch, url, signal),
+      spec.manifestText !== undefined && url === spec.manifestUrl
+        ? Promise.resolve(spec.manifestText)
+        : fetchText(deps.fetch, url, signal),
     );
     await deps.onHosts?.(hostsOf(plan));
     plan.tracks.forEach((_, i) => names.push(`${spec.id}-track${i}`));

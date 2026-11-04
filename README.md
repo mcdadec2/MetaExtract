@@ -24,9 +24,19 @@ extensions, the architecture and the phased build plan.
 
 It refuses DRM-protected and live streams with a message saying why.
 
-Not yet: Facebook and Instagram support (Phase 3) and recording `blob:`
-players (Phase 4). On Facebook and Instagram the popup will mostly show
-nothing useful until Phase 3.
+**Facebook** (Phase 3, first half): feed videos, reels, Watch and stories
+are read from the data Facebook already sent to the page, saved at the best
+quality as one MP4 (or as Facebook's own single MP4 file, if you pick it),
+with the poster, caption, post time and post link in the sidecar. Live
+broadcasts are listed but can't be saved yet.
+
+If a Facebook video doesn't show up or won't save, open the popup on that
+page and click **Copy diagnostic report**, then paste it into your bug
+report. It describes what the extension found without any URLs, names or
+captions.
+
+Not yet: Instagram (rest of Phase 3) and recording `blob:` players
+(Phase 4).
 
 ## Install (unpacked)
 

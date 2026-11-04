@@ -2,6 +2,7 @@ import { browser } from 'wxt/browser';
 import { classifyMedia, isHttpUrl } from './classify';
 import type { StreamJobSpec } from './engine/run-job';
 import type { Job } from './jobs';
+import type { ExtractStats, SiteVideo } from './sites/types';
 import type { DomMediaReport, MediaCandidate } from './types';
 
 /** Requests from extension pages and content scripts to the background. */
@@ -9,6 +10,8 @@ export type Request =
   | { type: 'media/list'; tabId: number }
   | { type: 'media/download'; tabId: number; id: string; renditionId?: string }
   | { type: 'media/report'; items: DomMediaReport[] }
+  | { type: 'site/videos'; videos: SiteVideo[]; stats: ExtractStats }
+  | { type: 'site/report'; tabId: number }
   | { type: 'jobs/list' }
   | { type: 'jobs/cancel'; id: string }
   | { type: 'jobs/retry'; id: string }
@@ -21,6 +24,9 @@ export interface ResponseFor {
   'media/list': MediaCandidate[];
   'media/download': DownloadResult;
   'media/report': void;
+  'site/videos': void;
+  /** The diagnostic report, as pretty-printed JSON. */
+  'site/report': string;
   'jobs/list': Job[];
   'jobs/cancel': void;
   'jobs/retry': void;
@@ -29,11 +35,13 @@ export interface ResponseFor {
 }
 
 /** Only content scripts may send these; everything else needs an extension page. */
-export const CONTENT_SCRIPT_REQUESTS: ReadonlySet<string> = new Set(['media/report']);
+export const CONTENT_SCRIPT_REQUESTS: ReadonlySet<string> = new Set(['media/report', 'site/videos']);
 export const REQUEST_TYPES: ReadonlySet<string> = new Set([
   'media/list',
   'media/download',
   'media/report',
+  'site/videos',
+  'site/report',
   'jobs/list',
   'jobs/cancel',
   'jobs/retry',
