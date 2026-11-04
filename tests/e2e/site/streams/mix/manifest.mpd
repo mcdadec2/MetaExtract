@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns="urn:mpeg:dash:schema:mpd:2011"
+	xmlns:xlink="http://www.w3.org/1999/xlink"
+	xsi:schemaLocation="urn:mpeg:DASH:schema:MPD:2011 http://standards.iso.org/ittf/PubliclyAvailableStandards/MPEG-DASH_schema_files/DASH-MPD.xsd"
+	profiles="urn:mpeg:dash:profile:isoff-live:2011"
+	type="static"
+	mediaPresentationDuration="PT4.0S"
+	maxSegmentDuration="PT1.0S"
+	minBufferTime="PT2.0S">
+	<ProgramInformation>
+	</ProgramInformation>
+	<ServiceDescription id="0">
+	</ServiceDescription>
+	<Period id="0" start="PT0.0S">
+		<AdaptationSet id="0" contentType="video" startWithSAP="1" segmentAlignment="true" bitstreamSwitching="true" frameRate="25/1" maxWidth="320" maxHeight="180" par="16:9">
+			<Representation id="0" mimeType="video/mp4" codecs="avc1.64000d" bandwidth="300000" width="320" height="180" sar="1:1">
+				<BaseURL>stream-0.mp4</BaseURL>
+				<SegmentList timescale="1000000" duration="1000000" startNumber="1">
+					<Initialization range="0-833" />
+					<SegmentURL mediaRange="834-27617" indexRange="834-885" />
+					<SegmentURL mediaRange="27618-62731" indexRange="27618-27669" />
+					<SegmentURL mediaRange="62732-101959" indexRange="62732-62783" />
+					<SegmentURL mediaRange="101960-144581" indexRange="101960-102011" />
+				</SegmentList>
+			</Representation>
+		</AdaptationSet>
+		<AdaptationSet id="1" contentType="video" startWithSAP="1" segmentAlignment="true" bitstreamSwitching="true" frameRate="25/1" maxWidth="320" maxHeight="180" par="16:9">
+			<Representation id="1" mimeType="video/mp4" codecs="hev1" bandwidth="250000" width="320" height="180" sar="1:1">
+				<BaseURL>stream-1.mp4</BaseURL>
+				<SegmentList timescale="1000000" duration="1000000" startNumber="1">
+					<Initialization range="0-3214" />
+					<SegmentURL mediaRange="3215-31886" indexRange="3215-3266" />
+					<SegmentURL mediaRange="31887-67730" indexRange="31887-31938" />
+					<SegmentURL mediaRange="67731-106194" indexRange="67731-67782" />
+					<SegmentURL mediaRange="106195-147546" indexRange="106195-106246" />
+				</SegmentList>
+			</Representation>
+		</AdaptationSet>
+		<AdaptationSet id="2" contentType="video" startWithSAP="1" segmentAlignment="true" bitstreamSwitching="true" frameRate="25/1" maxWidth="320" maxHeight="180" par="16:9">
+			<Representation id="2" mimeType="video/mp4" codecs="av01.0.00M.08" bandwidth="400000" width="320" height="180" sar="1:1">
+				<BaseURL>stream-2.mp4</BaseURL>
+				<SegmentList timescale="1000000" duration="1000000" startNumber="1">
+					<Initialization range="0-819" />
+					<SegmentURL mediaRange="820-60397" indexRange="820-871" />
+					<SegmentURL mediaRange="60398-118320" indexRange="60398-60449" />
+					<SegmentURL mediaRange="118321-176821" indexRange="118321-118372" />
+					<SegmentURL mediaRange="176822-226814" indexRange="176822-176873" />
+				</SegmentList>
+			</Representation>
+		</AdaptationSet>
+		<AdaptationSet id="3" contentType="audio" startWithSAP="1" segmentAlignment="true" bitstreamSwitching="true">
+			<Representation id="3" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="48000" audioSamplingRate="44100">
+				<AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="2" />
+				<BaseURL>stream-3.mp4</BaseURL>
+				<SegmentList timescale="1000000" duration="1000000" startNumber="1">
+					<Initialization range="0-764" />
+					<SegmentURL mediaRange="765-6563" indexRange="765-816" />
+					<SegmentURL mediaRange="6564-12906" indexRange="6564-6615" />
+					<SegmentURL mediaRange="12907-19249" indexRange="12907-12958" />
+					<SegmentURL mediaRange="19250-25735" indexRange="19250-19301" />
+					<SegmentURL mediaRange="25736-26225" indexRange="25736-25787" />
+				</SegmentList>
+			</Representation>
+		</AdaptationSet>
+	</Period>
+</MPD>

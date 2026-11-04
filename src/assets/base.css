@@ -7,6 +7,7 @@
   --accent: #2563eb;
   --accent-fg: #ffffff;
   --danger: #b91c1c;
+  --warn: #b45309;
   --ok: #15803d;
   --chip: #f3f4f6;
   font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -20,6 +21,7 @@
     --border: #374151;
     --accent: #3b82f6;
     --danger: #f87171;
+    --warn: #fbbf24;
     --ok: #4ade80;
     --chip: #1f2937;
   }
@@ -52,4 +54,10 @@ button:disabled {
 
 a {
   color: var(--accent);
+}
+
+.warning {
+  color: var(--warn);
+  font-size: 12px;
+  margin-top: 2px;
 }

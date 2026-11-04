@@ -1,4 +1,5 @@
 import { browser, type Browser } from 'wxt/browser';
+import { codecInfo, playbackWarning } from '../lib/codecs';
 import { sidecarFilename } from '../lib/filename';
 import { ACTIVE_STATES, MAX_JOBS_KEPT, type Job } from '../lib/jobs';
 import type { BackgroundEvent, EngineEvent } from '../lib/messages';
@@ -9,6 +10,17 @@ import { clearPageHeaders, ENGINE_RULE_ID, setPageHeaders } from './header-rules
 import { closeEngine, hasEngine, sendToEngine } from './offscreen';
 
 const STORAGE_KEY = 'jobs';
+
+/** Readable codec names for a saved stream, and a warning if QuickTime may not play it. */
+function describeSaved(videoCodec?: string, audioCodec?: string): Partial<Job> {
+  const video = codecInfo(videoCodec);
+  const audio = codecInfo(audioCodec);
+  return {
+    videoCodec: video?.name ?? videoCodec,
+    audioCodec: audio?.name ?? audioCodec,
+    playbackWarning: playbackWarning(video) ?? playbackWarning(audio),
+  };
+}
 const RUNNING: ReadonlySet<Job['state']> = new Set(['downloading', 'merging']);
 
 /**
@@ -176,6 +188,7 @@ export class JobManager {
             duration: event.duration,
             width: event.width,
             height: event.height,
+            ...describeSaved(event.videoCodec, event.audioCodec),
           });
           try {
             const downloadId = await browser.downloads.download({
@@ -229,6 +242,8 @@ export class JobManager {
         duration: job.duration,
         width: job.width,
         height: job.height,
+        videoCodec: job.videoCodec,
+        audioCodec: job.audioCodec,
         size: item?.fileSize,
         mimeType: item?.mime || undefined,
       });

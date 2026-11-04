@@ -3,8 +3,8 @@
 # The output is committed so tests don't depend on the local ffmpeg version.
 set -euo pipefail
 cd "$(dirname "$0")/site/streams"
-rm -rf hls-ts hls-fmp4 hls-aes dash-template dash-single
-mkdir -p hls-ts hls-fmp4 hls-aes dash-template dash-single
+rm -rf hls-ts hls-fmp4 hls-aes dash-template dash-single mix
+mkdir -p hls-ts hls-fmp4 hls-aes dash-template dash-single mix
 
 # 4 s of test pattern + tone, small enough to commit.
 src=(-f lavfi -i "testsrc2=duration=4:size=320x180:rate=25" -f lavfi -i "sine=frequency=440:duration=4")
@@ -59,3 +59,14 @@ sed -e '/<SegmentList/,/<\/SegmentList>/d' \
   -e 's#\(<BaseURL>stream-0.mp4</BaseURL>\)#\1\n\t\t\t\t<SegmentBase indexRange="834-885"><Initialization range="0-833" /></SegmentBase>#' \
   -e 's#\(<BaseURL>stream-1.mp4</BaseURL>\)#\1\n\t\t\t\t<SegmentBase indexRange="765-816"><Initialization range="0-764" /></SegmentBase>#' \
   dash-single/manifest.mpd > dash-single/segmentbase.mpd
+
+# One video in three codecs, as sites that serve Chrome VP9/AV1/HEVC do:
+# H.264, HEVC tagged hev1 with in-band parameter sets (QuickTime refuses
+# hev1), and AV1 at the highest bitrate (so "best bitrate" alone picks it).
+ffmpeg -loglevel error -y "${src[@]}" -map 0:v -map 0:v -map 0:v -map 1:a -pix_fmt yuv420p \
+  -c:v:0 libx264 -preset:v:0 veryfast -g:v:0 25 -keyint_min:v:0 25 -sc_threshold:v:0 0 -b:v:0 300k \
+  -c:v:1 libx265 -preset:v:1 ultrafast -tag:v:1 hev1 \
+  -x265-params "keyint=25:min-keyint=25:scenecut=0:repeat-headers=1:log-level=error" -b:v:1 250k \
+  -c:v:2 libsvtav1 -preset:v:2 12 -g:v:2 25 -b:v:2 400k "${aac[@]}" \
+  -f dash -seg_duration 1 -single_file 1 -single_file_name 'stream-$RepresentationID$.mp4' \
+  -adaptation_sets "id=0,streams=0 id=1,streams=1 id=2,streams=2 id=3,streams=3" mix/manifest.mpd 2>/dev/null

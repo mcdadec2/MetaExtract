@@ -1,10 +1,10 @@
 import { parse as parseMpd } from 'mpd-parser';
 import {
   StreamError,
-  qualityLabel,
+  makeRendition,
+  playableFirst,
   type DownloadPlan,
   type FetchText,
-  type Rendition,
   type SegmentRef,
   type StreamInfo,
   type TrackPlan,
@@ -45,29 +45,20 @@ function parse(text: string, url: string): Manifest {
   return parseMpd(text, { manifestUri: url }) as Manifest;
 }
 
-function byBandwidth(a: Playlist, b: Playlist): number {
-  return (b.attributes.BANDWIDTH ?? 0) - (a.attributes.BANDWIDTH ?? 0);
+function bestFirst(playlists: Playlist[]): Playlist[] {
+  return playableFirst(
+    playlists,
+    (playlist) => playlist.attributes.CODECS,
+    (playlist) => playlist.attributes.BANDWIDTH,
+  );
 }
 
 function audioPlaylists(manifest: Manifest, group?: string): Playlist[] {
   const groups = manifest.mediaGroups?.AUDIO ?? {};
   const chosen = group && groups[group] ? [groups[group]] : Object.values(groups);
-  return chosen
-    .flatMap((renditions) => Object.values(renditions))
-    .flatMap((rendition) => rendition.playlists ?? [])
-    .sort(byBandwidth);
-}
-
-function rendition(playlist: Playlist): Rendition {
-  const { NAME, BANDWIDTH, CODECS, RESOLUTION } = playlist.attributes;
-  return {
-    id: NAME,
-    label: qualityLabel(RESOLUTION?.height, BANDWIDTH),
-    width: RESOLUTION?.width,
-    height: RESOLUTION?.height,
-    bandwidth: BANDWIDTH,
-    codecs: CODECS,
-  };
+  return bestFirst(
+    chosen.flatMap((renditions) => Object.values(renditions)).flatMap((rendition) => rendition.playlists ?? []),
+  );
 }
 
 function segmentRef(ref: Ref): SegmentRef {
@@ -92,7 +83,7 @@ function track(playlist: Playlist, content: TrackPlan['content']): TrackPlan {
 
 /** Video representations, or audio ones for an audio-only manifest. Best first. */
 function mainPlaylists(manifest: Manifest): Playlist[] {
-  const video = [...manifest.playlists].sort(byBandwidth);
+  const video = bestFirst(manifest.playlists);
   return video.length > 0 ? video : audioPlaylists(manifest);
 }
 
@@ -103,17 +94,19 @@ export async function inspectDash(url: string, fetchText: FetchText): Promise<St
   if (playlists.some((playlist) => playlist.contentProtection)) {
     return { blocked: 'drm', renditions: [], childUrls: [] };
   }
-  const audio = manifest.playlists.length > 0 ? audioPlaylists(manifest)[0] : undefined;
+  const audio = manifest.playlists.length > 0 ? audioPlaylists(manifest)[0]?.attributes : undefined;
   return {
     duration: manifest.duration,
     renditions: playlists.map((playlist) => {
-      const info = rendition(playlist);
-      // Representation bandwidths are per track; the user gets both.
-      if (info.bandwidth && audio?.attributes.BANDWIDTH) {
-        info.bandwidth += audio.attributes.BANDWIDTH;
-        info.label = qualityLabel(info.height, info.bandwidth);
-      }
-      return info;
+      const { NAME, BANDWIDTH, CODECS, RESOLUTION } = playlist.attributes;
+      return makeRendition({
+        id: NAME,
+        width: RESOLUTION?.width,
+        height: RESOLUTION?.height,
+        // Representation bandwidths and codecs are per track; the user gets both.
+        bandwidth: BANDWIDTH && BANDWIDTH + (audio?.BANDWIDTH ?? 0),
+        codecs: [CODECS, audio?.CODECS].filter(Boolean).join(',') || undefined,
+      });
     }),
     childUrls: [],
   };

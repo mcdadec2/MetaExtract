@@ -10,7 +10,7 @@ describe('HLS', () => {
     const info = await inspectStream('hls', `${S}/hls-ts/master.m3u8`, fetchText);
     expect(info.blocked).toBeUndefined();
     expect(info.duration).toBe(4);
-    expect(info.renditions.map((r) => r.label)).toEqual(['180p · 383 kbps', '108p · 185 kbps']);
+    expect(info.renditions.map((r) => r.label)).toEqual(['180p · 383 kbps · H.264', '108p · 185 kbps · H.264']);
     expect(info.childUrls).toEqual([`${S}/hls-ts/180p.m3u8`, `${S}/hls-ts/108p.m3u8`]);
   });
 
@@ -59,7 +59,16 @@ describe('DASH', () => {
     const info = await inspectStream('dash', `${S}/dash-template/manifest.mpd`, fetchText);
     expect(info).toMatchObject({ duration: 4, childUrls: [] });
     expect(info.renditions).toEqual([
-      expect.objectContaining({ id: '0', label: '180p · 348 kbps', width: 320, height: 180, bandwidth: 348000 }),
+      expect.objectContaining({
+        id: '0',
+        label: '180p · 348 kbps · H.264',
+        width: 320,
+        height: 180,
+        bandwidth: 348000,
+        videoCodec: 'H.264',
+        audioCodec: 'AAC',
+        warning: undefined,
+      }),
     ]);
   });
 
@@ -85,6 +94,22 @@ describe('DASH', () => {
     expect(plan.tracks).toEqual([
       { content: 'video', container: 'fmp4', segments: [{ url: `${S}/dash-single/stream-0.mp4` }] },
       { content: 'audio', container: 'fmp4', segments: [{ url: `${S}/dash-single/stream-1.mp4` }] },
+    ]);
+  });
+
+  it('puts codecs every player handles first, even at a lower bitrate', async () => {
+    const info = await inspectStream('dash', `${S}/mix/manifest.mpd`, fetchText);
+    expect(info.renditions.map((r) => [r.id, r.label])).toEqual([
+      ['0', '180p · 348 kbps · H.264'],
+      ['1', '180p · 298 kbps · HEVC'],
+      ['2', '180p · 448 kbps · AV1'],
+    ]);
+    expect(info.renditions[2]!.warning).toContain('M3 or later');
+    // Without a choice, the plan takes the first (H.264) quality.
+    const plan = await planStream('dash', `${S}/mix/manifest.mpd`, '', fetchText);
+    expect(plan.tracks.map((t) => t.segments[0]!.url)).toEqual([
+      `${S}/mix/stream-0.mp4`,
+      `${S}/mix/stream-3.mp4`,
     ]);
   });
 

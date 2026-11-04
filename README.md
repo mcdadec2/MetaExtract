@@ -17,6 +17,8 @@ extensions, the architecture and the phased build plan.
 - save progressive files directly, and HLS/DASH streams as one MP4 with
   video and audio merged (no re-encoding), including AES-128 HLS and
   CDNs that check the Referer;
+- prefer H.264/HEVC qualities and save HEVC so QuickTime plays it, warning
+  when a chosen quality (AV1, VP9) may not play in QuickTime;
 - show a download queue with progress, cancel and retry in the side panel;
 - write a JSON sidecar next to every saved video.
 

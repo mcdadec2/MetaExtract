@@ -41,6 +41,7 @@ function JobRow({ job }: { job: Job }) {
       ) : null}
       <div class="details">{details.join(' · ')}</div>
       {job.error && <div class="error">{job.error}</div>}
+      {job.state === 'done' && job.playbackWarning && <div class="warning">{job.playbackWarning}</div>}
       <div class="actions">
         {active && <button onClick={() => void sendRequest({ type: 'jobs/cancel', id: job.id })}>Cancel</button>}
         {(job.state === 'failed' || job.state === 'canceled') && (

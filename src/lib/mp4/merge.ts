@@ -15,6 +15,7 @@ import {
   uint32Bytes,
   type Box,
 } from './box';
+import { quickTimeFriendlyStsd, sampleEntryTypes } from './codec-config';
 import type { ByteSink, FragmentEntry } from './collector';
 import { trackIdOffset, type InitInfo, type TrackInfo } from './init';
 
@@ -258,6 +259,8 @@ interface TrackPlan {
   /** Movie-timescale delay before this track starts, relative to the earliest track. */
   delay: number;
   ctoShift: number;
+  /** The sample descriptions to write: H.264/HEVC made QuickTime-friendly. */
+  stsd: Uint8Array;
 }
 
 function buildTrak(plan: TrackPlan, id: number, movieTimescale: number, wide: boolean): Uint8Array {
@@ -287,12 +290,9 @@ function buildTrak(plan: TrackPlan, id: number, movieTimescale: number, wide: bo
         rebuild(data, box, (mdiaChild) => {
           if (mdiaChild.type === 'mdhd') return withDuration(data, mdiaChild, 16, 24, samples.mediaDuration);
           if (mdiaChild.type !== 'minf') return copyBox(data, mdiaChild);
-          return rebuild(data, mdiaChild, (minfChild) => {
-            if (minfChild.type !== 'stbl') return copyBox(data, minfChild);
-            const stsd = child(data, minfChild, 'stsd');
-            if (!stsd) throw new Mp4Error('Track has no sample descriptions.');
-            return sampleTable(samples, copyBox(data, stsd), wide, ctoShift);
-          });
+          return rebuild(data, mdiaChild, (minfChild) =>
+            minfChild.type === 'stbl' ? sampleTable(samples, plan.stsd, wide, ctoShift) : copyBox(data, minfChild),
+          );
         }),
       );
     } else {
@@ -334,7 +334,21 @@ function ftyp(hasAvc: boolean): Uint8Array {
  * writes, which every player (QuickTime included) opens; no samples are
  * decoded or re-encoded.
  */
-export async function mergeTracks(inputs: MergeInput[], out: ByteSink): Promise<number> {
+/** What was written: total size, and each track's handler and sample entry type ('vide', 'hvc1'). */
+export interface MergeResult {
+  size: number;
+  tracks: { handler: string; codec: string }[];
+}
+
+function stsdOf(track: TrackInfo): Uint8Array {
+  const [trak] = readBoxes(track.trak);
+  const stbl = ['mdia', 'minf', 'stbl'].reduce<Box | undefined>((box, type) => box && child(track.trak, box, type), trak);
+  const stsd = stbl && child(track.trak, stbl, 'stsd');
+  if (!stsd) throw new Mp4Error('Track has no sample descriptions.');
+  return copyBox(track.trak, stsd);
+}
+
+export async function mergeTracks(inputs: MergeInput[], out: ByteSink): Promise<MergeResult> {
   if (inputs.length === 0) throw new Mp4Error('Nothing to merge.');
   if (inputs.some((input) => input.init.encrypted)) throw new Mp4Error('The stream is DRM-protected.');
 
@@ -377,8 +391,24 @@ export async function mergeTracks(inputs: MergeInput[], out: ByteSink): Promise<
     const sourceEdit = sourceMediaTime(samples.track);
     const mediaTime =
       sourceEdit === undefined ? firstShown : Math.max(0, sourceEdit - samples.firstDecodeTime!) + ctoShift;
-    return { samples, mediaTime, visibleDuration: Math.max(0, lastShownEnd - mediaTime), delay: 0, ctoShift };
+    return {
+      samples,
+      mediaTime,
+      visibleDuration: Math.max(0, lastShownEnd - mediaTime),
+      delay: 0,
+      ctoShift,
+      stsd: stsdOf(samples.track),
+    };
   });
+  // H.264/HEVC may keep their parameter sets only in the first keyframe
+  // (avc3/hev1), which QuickTime refuses; copy them into the sample entry.
+  for (const plan of plans) {
+    const { samples } = plan;
+    if (!/^(avc1|avc3|hvc1|hev1)$/.test(samples.track.codec)) continue;
+    const first = samples.chunks[0]!;
+    const firstSample = await inputs[first.input]!.read(first.offset, samples.sizes[0]!);
+    plan.stsd = quickTimeFriendlyStsd(plan.stsd, firstSample);
+  }
   // Where each track's edit starts on the shared timeline, in seconds: the
   // source's own edit maps its media time to 0; without one, media time is
   // presentation time.
@@ -398,7 +428,8 @@ export async function mergeTracks(inputs: MergeInput[], out: ByteSink): Promise<
   const dataLength = chunks.reduce((n, chunk) => n + chunk.length, 0);
   const mdatHeader = dataLength + 8 > 0xffffffff ? 16 : 8;
 
-  const head = ftyp(used.some((s) => s.track.codec === 'avc1' || s.track.codec === 'avc3'));
+  const codecs = plans.map((plan) => sampleEntryTypes(plan.stsd)[0] ?? '');
+  const head = ftyp(codecs.includes('avc1'));
   const buildMoov = (wide: boolean, dataStart: number): Uint8Array => {
     let at = dataStart;
     for (const chunk of chunks) (chunk.outputOffset = at), (at += chunk.length);
@@ -433,5 +464,8 @@ export async function mergeTracks(inputs: MergeInput[], out: ByteSink): Promise<
   for (const chunk of chunks) {
     await out.write(await inputs[chunk.input]!.read(chunk.offset, chunk.length));
   }
-  return dataStart + dataLength;
+  return {
+    size: dataStart + dataLength,
+    tracks: plans.map((plan, i) => ({ handler: plan.samples.track.handler, codec: codecs[i]! })),
+  };
 }

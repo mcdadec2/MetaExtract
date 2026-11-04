@@ -90,6 +90,7 @@ function MediaRow({ item, tabId, windowId }: { item: MediaCandidate; tabId: numb
           </select>
         )}
         {stream.ready && renditions.length === 1 && <div class="note">{renditions[0]!.label}</div>}
+        {stream.ready && chosen?.warning && <div class="warning">{chosen.warning}</div>}
         {stream.note && <div class="note">{stream.note}</div>}
         {stream.error && <div class="error">{stream.error}</div>}
         {status?.state === 'error' && <div class="error">{status.message}</div>}

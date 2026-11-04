@@ -17,6 +17,9 @@ export interface Sidecar {
   duration: number | null;
   width: number | null;
   height: number | null;
+  /** Codecs of the saved file ("H.264", "HEVC", "AAC"); null when not known (progressive files). */
+  videoCodec: string | null;
+  audioCodec: string | null;
   expiresAt: string | null;
   mediaUrl: string;
   mimeType: string | null;
@@ -42,6 +45,8 @@ export interface SidecarExtras {
   duration?: number;
   width?: number;
   height?: number;
+  videoCodec?: string;
+  audioCodec?: string;
   /** Size and type of the saved file, when they differ from what was detected. */
   size?: number;
   mimeType?: string;
@@ -60,6 +65,8 @@ export function buildSidecar(candidate: MediaCandidate, savedAt: Date, extras: S
     duration: extras.duration ?? null,
     width: extras.width ?? null,
     height: extras.height ?? null,
+    videoCodec: extras.videoCodec ?? null,
+    audioCodec: extras.audioCodec ?? null,
     expiresAt: null,
     mediaUrl: candidate.url,
     mimeType: extras.mimeType ?? candidate.mimeType ?? null,

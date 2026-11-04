@@ -1,7 +1,8 @@
 import { Parser } from 'm3u8-parser';
 import {
   StreamError,
-  qualityLabel,
+  makeRendition,
+  playableFirst,
   resolveUrl,
   type DownloadPlan,
   type FetchText,
@@ -69,10 +70,14 @@ function isMaster(manifest: Manifest): boolean {
 
 function sortedVariants(manifest: Manifest, base: string): Variant[] {
   const seen = new Set<string>();
-  return [...(manifest.playlists ?? [])]
+  const variants = (manifest.playlists ?? [])
     .map((variant) => ({ ...variant, uri: resolveUrl(variant.uri, base) }))
-    .filter((variant) => !seen.has(variant.uri) && seen.add(variant.uri))
-    .sort((a, b) => (b.attributes.BANDWIDTH ?? 0) - (a.attributes.BANDWIDTH ?? 0));
+    .filter((variant) => !seen.has(variant.uri) && seen.add(variant.uri));
+  return playableFirst(
+    variants,
+    (variant) => variant.attributes.CODECS,
+    (variant) => variant.attributes.BANDWIDTH,
+  );
 }
 
 function audioPlaylistUrl(manifest: Manifest, variant: Variant, base: string): string | undefined {
@@ -118,14 +123,15 @@ export async function inspectHls(url: string, fetchText: FetchText): Promise<Str
     }
     throw error;
   }
-  const renditions: Rendition[] = variants.map((variant) => ({
-    id: variant.uri,
-    label: qualityLabel(variant.attributes.RESOLUTION?.height, variant.attributes.BANDWIDTH),
-    width: variant.attributes.RESOLUTION?.width,
-    height: variant.attributes.RESOLUTION?.height,
-    bandwidth: variant.attributes.BANDWIDTH,
-    codecs: variant.attributes.CODECS,
-  }));
+  const renditions: Rendition[] = variants.map((variant) =>
+    makeRendition({
+      id: variant.uri,
+      width: variant.attributes.RESOLUTION?.width,
+      height: variant.attributes.RESOLUTION?.height,
+      bandwidth: variant.attributes.BANDWIDTH,
+      codecs: variant.attributes.CODECS,
+    }),
+  );
   return { duration: duration(media), renditions, childUrls: [...childUrls] };
 }
 

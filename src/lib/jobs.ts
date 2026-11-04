@@ -24,6 +24,11 @@ export interface Job {
   duration?: number;
   width?: number;
   height?: number;
+  /** Codecs of the saved file ("H.264", "AAC"), for streams. */
+  videoCodec?: string;
+  audioCodec?: string;
+  /** Set when QuickTime may not play the saved file. */
+  playbackWarning?: string;
 }
 
 export const MAX_JOBS_KEPT = 100;

@@ -63,6 +63,9 @@ export type EngineEvent =
       duration?: number;
       width?: number;
       height?: number;
+      /** Sample entry types as saved ('avc1', 'hvc1', 'av01', 'mp4a'). */
+      videoCodec?: string;
+      audioCodec?: string;
     }
   | { type: 'engine/failed'; jobId: string; error: string; canceled: boolean };
 

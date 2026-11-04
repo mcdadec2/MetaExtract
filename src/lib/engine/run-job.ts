@@ -48,6 +48,9 @@ export interface JobResult {
   name: string;
   size: number;
   plan: DownloadPlan;
+  /** Sample entry types as saved, e.g. 'avc1', 'hvc1', 'av01', 'mp4a'. */
+  videoCodec?: string;
+  audioCodec?: string;
 }
 
 /** Fetches up to `concurrency` items ahead, but hands results over strictly in order. */
@@ -175,10 +178,16 @@ export async function runStreamJob(spec: StreamJobSpec, deps: EngineDeps): Promi
 
     deps.onProgress?.({ phase: 'merging', fraction: 1, bytes });
     const output = await storage.create(outputName);
-    const size = await mergeTracks(inputs, output);
+    const { size, tracks } = await mergeTracks(inputs, output);
     await output.close();
     signal.throwIfAborted();
-    return { name: outputName, size, plan };
+    return {
+      name: outputName,
+      size,
+      plan,
+      videoCodec: tracks.find((t) => t.handler === 'vide')?.codec,
+      audioCodec: tracks.find((t) => t.handler === 'soun')?.codec,
+    };
   } catch (error) {
     await storage.remove(outputName).catch(() => {});
     throw error;

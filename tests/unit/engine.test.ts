@@ -38,6 +38,7 @@ describe('runStreamJob', () => {
   ])('%s → one playable MP4 with video and audio', async (_name, job, width) => {
     const { result, output, storage, progress, hosts } = await run(job);
     expect(result.size).toBe(output.length);
+    expect([result.videoCodec, result.audioCodec]).toEqual(['avc1', 'mp4a']);
     const media = probe(output);
     expect(media.streams.map((s) => s.codec_name)).toEqual(['h264', 'aac']);
     expect(media.streams[0]!.width).toBe(width);

@@ -9,7 +9,7 @@ function streamPage(site: string, ...sources: string[]): string {
 }
 
 const VARIANTS = [
-  { name: 'HLS TS, chosen quality', src: '/streams/hls-ts/master.m3u8', quality: '108p · 185 kbps', width: 192 },
+  { name: 'HLS TS, chosen quality', src: '/streams/hls-ts/master.m3u8', quality: '108p · 185 kbps · H.264', width: 192 },
   { name: 'HLS fMP4 with separate audio', src: '/streams/hls-fmp4/master.m3u8', width: 320 },
   { name: 'HLS AES-128', src: '/streams/hls-aes/index.m3u8', width: 320 },
   { name: 'DASH SegmentTemplate', src: '/streams/dash-template/manifest.mpd', width: 320 },
@@ -53,11 +53,81 @@ for (const variant of VARIANTS) {
       title: 'Stream page',
       mediaUrl: `${site}${variant.src}`,
       mimeType: 'video/mp4',
+      videoCodec: 'H.264',
+      audioCodec: 'AAC',
       duration: 4,
       size: readFileSync(mp4!).length,
     });
   });
 }
+
+test.describe('a stream offered in H.264, HEVC and AV1', () => {
+  const MIX = '/streams/mix/manifest.mpd';
+
+  test('defaults to H.264 even though AV1 has the higher bitrate', async ({
+    page,
+    site,
+    serviceWorker,
+    extensionId,
+    downloadsDir,
+  }) => {
+    test.skip(!hasFfprobe, 'needs ffmpeg to check the output');
+    await page.goto(streamPage(site, MIX));
+    const popup = await openPopup(page, extensionId, await tabIdFor(serviceWorker, page));
+    const quality = popup.getByLabel('Quality');
+    await expect(quality.locator('option')).toHaveText([
+      '180p · 348 kbps · H.264',
+      '180p · 298 kbps · HEVC',
+      '180p · 448 kbps · AV1',
+    ]);
+    await expect(quality).toHaveValue('0');
+    await expect(popup.locator('.warning')).toHaveCount(0);
+    await popup.getByRole('button', { name: 'Download' }).click();
+    const [json, mp4] = await waitForSaved(downloadsDir, 2);
+    expect(probe(mp4!).streams.map((s) => s.codec_tag_string)).toEqual(['avc1', 'mp4a']);
+    expect(JSON.parse(readFileSync(json!, 'utf8'))).toMatchObject({ videoCodec: 'H.264', audioCodec: 'AAC' });
+  });
+
+  test('saves the HEVC choice tagged hvc1, so QuickTime plays it', async ({
+    page,
+    site,
+    serviceWorker,
+    extensionId,
+    downloadsDir,
+  }) => {
+    test.skip(!hasFfprobe, 'needs ffmpeg to check the output');
+    await page.goto(streamPage(site, MIX));
+    const popup = await openPopup(page, extensionId, await tabIdFor(serviceWorker, page));
+    await popup.getByLabel('Quality').selectOption({ label: '180p · 298 kbps · HEVC' });
+    await expect(popup.locator('.warning')).toHaveCount(0);
+    await popup.getByRole('button', { name: 'Download' }).click();
+    const panel = await openSidePanel(page, extensionId);
+    await expect(panel.locator('.job').first()).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+    await expect(panel.locator('.warning')).toHaveCount(0);
+    const [json, mp4] = await waitForSaved(downloadsDir, 2);
+    const media = probe(mp4!);
+    expect(media.streams.map((s) => [s.codec_name, s.codec_tag_string])).toEqual([
+      ['hevc', 'hvc1'],
+      ['aac', 'mp4a'],
+    ]);
+    expect(media.decodeErrors).toBe('');
+    expect(JSON.parse(readFileSync(json!, 'utf8'))).toMatchObject({ videoCodec: 'HEVC' });
+  });
+
+  test('warns before and after saving AV1', async ({ page, site, serviceWorker, extensionId, downloadsDir }) => {
+    await page.goto(streamPage(site, MIX));
+    const popup = await openPopup(page, extensionId, await tabIdFor(serviceWorker, page));
+    await popup.getByLabel('Quality').selectOption({ label: '180p · 448 kbps · AV1' });
+    await expect(popup.locator('.warning')).toContainText('QuickTime plays it only on Macs with AV1 hardware');
+    await popup.getByRole('button', { name: 'Download' }).click();
+    const panel = await openSidePanel(page, extensionId);
+    const job = panel.locator('.job').first();
+    await expect(job).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+    await expect(job.locator('.warning')).toContainText('AV1 video plays in Chrome and VLC');
+    const [json] = await waitForSaved(downloadsDir, 2);
+    expect(JSON.parse(readFileSync(json!, 'utf8'))).toMatchObject({ videoCodec: 'AV1', audioCodec: 'AAC' });
+  });
+});
 
 test('sends the page as Referer on every engine request to a protected CDN', async ({
   page,
@@ -88,7 +158,10 @@ test('shows only the master playlist, not the media playlists it points to', asy
   await expect(popup.getByLabel('Quality')).toBeVisible();
   await expect(popup.locator('.row')).toHaveCount(1);
   await expect(popup.locator('.row')).toContainText('master.m3u8');
-  await expect(popup.getByLabel('Quality').locator('option')).toHaveText(['180p · 383 kbps', '108p · 185 kbps']);
+  await expect(popup.getByLabel('Quality').locator('option')).toHaveText([
+    '180p · 383 kbps · H.264',
+    '108p · 185 kbps · H.264',
+  ]);
 });
 
 for (const [src, message] of [

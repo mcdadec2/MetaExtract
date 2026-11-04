@@ -6,7 +6,7 @@ import { join } from 'node:path';
 export const hasFfprobe = spawnSync('ffprobe', ['-version']).status === 0;
 
 export interface ProbeResult {
-  streams: { codec_type: string; codec_name: string; width?: number; height?: number }[];
+  streams: { codec_type: string; codec_name: string; codec_tag_string: string; width?: number; height?: number }[];
   duration: number;
   /** Decoder errors from a full decode; empty when the file plays cleanly. */
   decodeErrors: string;

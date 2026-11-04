@@ -374,6 +374,15 @@ Each phase ends with something shippable and testable.
   mdat, chunks interleaved by time), the layout `ffmpeg -c copy` produces.
   The first version wrote fragmented MP4, which QuickTime Player refused;
   tests now check output packet by packet against the source.
+- Codecs (found testing on LinkedIn, where QuickTime played only the
+  audio): Chrome is offered VP9, AV1 or HEVC that QuickTime may not play.
+  Qualities are now listed with their codec, H.264/HEVC first (the default)
+  even when AV1 or VP9 has the higher bitrate; HEVC tagged `hev1` and H.264
+  tagged `avc3` are rewritten to `hvc1`/`avc1` with their parameter sets in
+  the sample entry (what `ffmpeg -tag:v hvc1` does); the popup and side
+  panel warn about AV1/VP9/Opus, and the sidecar records `videoCodec` and
+  `audioCodec`. Progressive files are saved exactly as the site serves
+  them, so their codec isn't checked yet.
 - Deferred: **ffmpeg.wasm** (about 30 MB) isn't needed for H.264/AAC in
   TS (mux.js handles only those) or for any codec in fMP4 (the merger
   doesn't look inside samples), which covers the formats we've seen; it

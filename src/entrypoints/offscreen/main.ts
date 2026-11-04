@@ -71,6 +71,8 @@ async function run(spec: StreamJobSpec): Promise<void> {
       duration: result.plan.duration,
       width: result.plan.width,
       height: result.plan.height,
+      videoCodec: result.videoCodec,
+      audioCodec: result.audioCodec,
     });
   } catch (error) {
     await emit({
