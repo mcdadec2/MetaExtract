@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { cdnUrl, feedDocument, liveResponse, reelResponse, storyResponse } from '../fixtures/facebook';
+import { cdnUrl, feedDocument, liveResponse, reelResponse, storyResponse, watchDocument } from '../fixtures/facebook';
 
 /** Media URLs in the fake pages; Chrome resolves *.fbcdn.net to the fake server. */
 export const FAKE_CDN = 'https://video-lhr8-1.xx.fbcdn.net';
@@ -57,6 +57,11 @@ const PAGES: Record<string, string> = {
     'Stories | Facebook',
     `<script>fetch('/api/graphql/', { method: 'POST', body: 'doc_id=story' }).then((r) => r.text());</script>`,
   ),
+  // Watch: stream qualities only in AV1, single files in H.264.
+  '/watch/': page(
+    'Watch | Facebook',
+    `<script type="application/json" data-content-len="1" data-sjs>${scriptJson(watchDocument(FAKE_CDN))}</script>`,
+  ),
   '/live': page(
     'Live | Facebook',
     `<script>const x = new XMLHttpRequest(); x.open('POST', '/api/graphql/'); x.send('doc_id=live');</script>`,
@@ -72,7 +77,7 @@ const GRAPHQL: Record<string, () => string> = {
 /** Fake CDN paths map by file name onto the test fixtures. */
 function cdnFile(path: string): string {
   const name = basename(path);
-  return name === 'sample.mp4' ? join(SITE, 'media', name) : join(SITE, 'streams', 'mix', name);
+  return name === 'sample.mp4' || name === 'fragmented.mp4' ? join(SITE, 'media', name) : join(SITE, 'streams', 'mix', name);
 }
 
 export async function startFakeFacebook(): Promise<FakeFacebook> {
@@ -89,10 +94,19 @@ export async function startFakeFacebook(): Promise<FakeFacebook> {
         res.writeHead(404).end();
         return;
       }
-      // Byte ranges in the query, as Facebook's player asks for them.
+      const headers = { 'content-type': 'video/mp4', 'access-control-allow-origin': '*', 'accept-ranges': 'bytes' };
+      // Byte ranges in the query, as Facebook's player asks for them, or in a Range header.
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+      if (range) {
+        const start = Number(range[1]);
+        const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+        res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
+        createReadStream(file, { start, end }).pipe(res);
+        return;
+      }
       const start = Number(url.searchParams.get('bytestart') ?? 0);
       const end = Math.min(Number(url.searchParams.get('byteend') ?? size - 1), size - 1);
-      res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': end - start + 1, 'access-control-allow-origin': '*' });
+      res.writeHead(200, { ...headers, 'content-length': end - start + 1 });
       createReadStream(file, { start, end }).pipe(res);
       return;
     }

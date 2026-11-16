@@ -20,7 +20,8 @@ export interface TempStorage {
 
 export interface StreamJobSpec {
   id: string;
-  kind: StreamKind;
+  /** 'file': remux one fragmented MP4 (at manifestUrl) into a standard MP4. */
+  kind: StreamKind | 'file';
   manifestUrl: string;
   renditionId: string;
   /** The manifest itself, when the page had it inline (Facebook); then `manifestUrl` isn't fetched. */
@@ -99,11 +100,14 @@ export async function runStreamJob(spec: StreamJobSpec, deps: EngineDeps): Promi
   const names: string[] = [];
   const outputName = `${spec.id}.mp4`;
   try {
-    const plan = await planStream(spec.kind, spec.manifestUrl, spec.renditionId, (url) =>
-      spec.manifestText !== undefined && url === spec.manifestUrl
-        ? Promise.resolve(spec.manifestText)
-        : fetchText(deps.fetch, url, signal),
-    );
+    const plan: DownloadPlan =
+      spec.kind === 'file'
+        ? { tracks: [{ content: 'muxed', container: 'fmp4', segments: [{ url: spec.manifestUrl }] }] }
+        : await planStream(spec.kind, spec.manifestUrl, spec.renditionId, (url) =>
+            spec.manifestText !== undefined && url === spec.manifestUrl
+              ? Promise.resolve(spec.manifestText)
+              : fetchText(deps.fetch, url, signal),
+          );
     await deps.onHosts?.(hostsOf(plan));
     plan.tracks.forEach((_, i) => names.push(`${spec.id}-track${i}`));
 

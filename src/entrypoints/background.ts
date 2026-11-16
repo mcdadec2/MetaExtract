@@ -3,7 +3,8 @@ import { defineBackground } from 'wxt/utils/define-background';
 import { withPageHeaders } from '../background/header-rules';
 import { JobManager } from '../background/jobs';
 import { baseMimeType, classifyMedia, isRangePiece, totalSize } from '../lib/classify';
-import { fetchText } from '../lib/engine/fetch';
+import { fetchRange, fetchText } from '../lib/engine/fetch';
+import { probeMp4 } from '../lib/mp4/probe';
 import { extensionFor, renderFilename } from '../lib/filename';
 import {
   CONTENT_SCRIPT_REQUESTS,
@@ -16,15 +17,21 @@ import {
   type Request,
 } from '../lib/messages';
 import { siteName } from '../lib/sidecar';
-import { candidateFromSiteVideo, displayTitle, mergeSiteCandidate } from '../lib/sites/candidate';
+import {
+  candidateFromSiteVideo,
+  displayTitle,
+  fileChoices,
+  mergeSiteCandidate,
+  playableDefault,
+} from '../lib/sites/candidate';
 import { buildReport, emptyNetworkCounts, type NetworkCounts } from '../lib/sites/report';
 import type { ExtractStats } from '../lib/sites/types';
 import { validateSiteVideos, validateStats } from '../lib/sites/validate';
 import { loadSettings, onSettingsChanged, type Settings } from '../lib/settings';
 import { mediaId, TabMediaStore, type StoreSnapshot } from '../lib/store';
 import { inspectStream, type StreamKind } from '../lib/streams/inspect';
-import { BLOCK_MESSAGES, type Rendition, type StreamInfo } from '../lib/streams/types';
-import type { MediaCandidate } from '../lib/types';
+import { BLOCK_MESSAGES, type StreamInfo } from '../lib/streams/types';
+import type { MediaCandidate, SiteFile } from '../lib/types';
 
 const SNAPSHOT_KEY = 'media';
 const INSPECT_TIMEOUT_MS = 15_000;
@@ -147,56 +154,73 @@ export default defineBackground(() => {
     return candidate;
   }
 
-  /** Single files (Facebook's HD/SD MP4s) as extra quality choices, after the stream's own. */
-  function fileChoices(candidate: MediaCandidate): Rendition[] {
-    return (candidate.files ?? []).map((file, i) => ({ id: `file:${i}`, label: file.label }));
+  /**
+   * Reads the header of each single file not yet probed: its codecs, and
+   * whether it's fragmented. Small range requests, never the whole file;
+   * a file that can't be probed is simply left unknown.
+   */
+  async function probeFiles(candidate: MediaCandidate): Promise<SiteFile[]> {
+    return Promise.all(
+      (candidate.files ?? []).map(async (file): Promise<SiteFile> => {
+        if (file.probed) return file;
+        const signal = AbortSignal.timeout(INSPECT_TIMEOUT_MS);
+        const probe = await withPageHeaders(candidate.pageUrl, file.url, () =>
+          probeMp4((offset, length) => fetchRange(fetch, file.url, offset, length, signal)),
+        ).catch(() => undefined);
+        return { ...file, probed: true, ...(probe && { videoCodec: probe.videoCodec, audioCodec: probe.audioCodec, fragmented: probe.fragmented }) };
+      }),
+    );
   }
 
-  // Manifests are read when the popup lists them, not on detection, so
-  // pages the user never asks about cost no extra requests.
+  // Manifests and file headers are read when the popup lists them, not on
+  // detection, so pages the user never asks about cost no extra requests.
   const inspecting = new Set<string>();
   function inspectStreams(tabId: number) {
     for (const candidate of store.list(tabId)) {
       const key = `${tabId}:${candidate.id}`;
       if (candidate.stream || candidate.streamError || inspecting.has(key)) continue;
-      if (candidate.kind === 'progressive') {
-        // Several single files (HD, SD) make a choice too.
-        if ((candidate.files?.length ?? 0) > 1) {
-          store.update(tabId, candidate.id, { stream: { renditions: fileChoices(candidate), childUrls: [] } });
-          changed(tabId);
-        }
-        continue;
-      }
+      const hasFiles = (candidate.files?.length ?? 0) > 0;
+      if (candidate.kind === 'progressive' && !hasFiles) continue;
       inspecting.add(key);
       const read = (url: string) =>
         candidate.manifestText !== undefined && url === candidate.url
           ? Promise.resolve(candidate.manifestText)
           : fetchText(fetch, url, AbortSignal.timeout(INSPECT_TIMEOUT_MS));
       void withPageInfo(tabId, candidate)
-        .then(() =>
-          withPageHeaders(candidate.pageUrl, candidate.url, () =>
-            inspectStream(candidate.kind as StreamKind, candidate.url, read),
-          ),
-        )
-        .then(
-          (stream): Partial<MediaCandidate> => ({
-            stream: stream.blocked ? stream : { ...stream, renditions: [...stream.renditions, ...fileChoices(candidate)] },
-          }),
-          (error: unknown): Partial<MediaCandidate> => {
-            const message = `Couldn’t read this stream: ${error instanceof Error ? error.message : String(error)}`;
+        .then(async (): Promise<Partial<MediaCandidate>> => {
+          const [inspected, files] = await Promise.all([
+            candidate.kind === 'progressive'
+              ? undefined
+              : withPageHeaders(candidate.pageUrl, candidate.url, () =>
+                  inspectStream(candidate.kind as StreamKind, candidate.url, read),
+                ).then(
+                  (stream) => ({ stream }),
+                  (error: unknown) => ({ error }),
+                ),
+            probeFiles(candidate),
+          ]);
+          const choices = fileChoices(files);
+          if (inspected && 'error' in inspected) {
+            const error = inspected.error;
             // The single files may still work when the manifest doesn't.
-            const files = fileChoices(candidate);
-            return files.length > 0
-              ? { stream: { renditions: files, childUrls: [] } satisfies StreamInfo }
-              : { streamError: message };
-          },
-        )
+            return choices.length > 0
+              ? { files, stream: { renditions: choices, childUrls: [] } satisfies StreamInfo }
+              : { files, streamError: `Couldn’t read this stream: ${error instanceof Error ? error.message : String(error)}` };
+          }
+          const stream = inspected?.stream ?? { renditions: [], childUrls: [] };
+          if (stream.blocked) return { files, stream };
+          return { files, stream: { ...stream, renditions: playableDefault(stream.renditions, choices) } };
+        })
         .then((patch) => store.update(tabId, candidate.id, patch))
         .finally(() => {
           inspecting.delete(key);
           changed(tabId);
         });
     }
+  }
+
+  function fileLabel(candidate: MediaCandidate, choice: string): string {
+    return candidate.stream?.renditions.find((r) => r.id === choice)?.label ?? 'single MP4 file';
   }
 
   async function download(tabId: number, id: string, renditionId?: string): Promise<DownloadResult> {
@@ -219,8 +243,13 @@ export default defineBackground(() => {
     });
     // Jobs keep their own copy, without the (possibly long) quality list.
     const snapshot: MediaCandidate = { ...candidate, stream: undefined, streamError: undefined, files: undefined };
+    if (file?.fragmented) {
+      // QuickTime may refuse a fragmented file: the engine rewrites it as a standard MP4.
+      const job = await jobs.enqueueStream(snapshot, choice!, fileLabel(found, choice!), filename, true);
+      return { ok: true, jobId: job.id };
+    }
     if (!isStream) {
-      const job = await jobs.enqueueProgressive(snapshot, filename);
+      const job = await jobs.enqueueProgressive(snapshot, filename, file ?? {});
       return job.state === 'failed' ? { ok: false, error: job.error! } : { ok: true, jobId: job.id };
     }
     const info = candidate.stream;

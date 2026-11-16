@@ -1,5 +1,7 @@
+import { codecInfo, playbackWarning } from '../codecs';
 import { mediaId } from '../store';
-import type { MediaCandidate, SiteDetails } from '../types';
+import type { Rendition } from '../streams/types';
+import type { MediaCandidate, SiteDetails, SiteFile } from '../types';
 import type { SiteVideo } from './types';
 
 /** One popup entry per site video: its best stream, with single files as extra choices. */
@@ -77,4 +79,32 @@ export function displayTitle(candidate: MediaCandidate): string | undefined {
   if (caption) return caption.length > 60 ? `${caption.slice(0, 60).replace(/\s+\S*$/, '')}…` : caption;
   const kind = site.kind === 'video' ? 'video' : site.kind;
   return site.author ? `${site.author} ${kind}` : `Facebook ${kind}`;
+}
+
+/** Single files as quality choices, labeled with their codec once probed ("HD · single MP4 file · H.264"). */
+export function fileChoices(files: SiteFile[] | undefined): Rendition[] {
+  return (files ?? []).map((file, i) => {
+    const video = codecInfo(file.videoCodec);
+    const audio = codecInfo(file.audioCodec);
+    return {
+      id: `file:${i}`,
+      label: video ? `${file.label} · ${video.name}` : file.label,
+      videoCodec: video?.name,
+      audioCodec: audio?.name,
+      warning: playbackWarning(video) ?? playbackWarning(audio),
+    };
+  });
+}
+
+/**
+ * Orders a video's choices so the default (first) plays in QuickTime when
+ * anything does: normally the stream's qualities, then single files; but
+ * when the best stream quality may not play there (Facebook often gives
+ * Chrome only VP9 or AV1), single files that aren't known to have the same
+ * problem go first.
+ */
+export function playableDefault(streamChoices: Rendition[], files: Rendition[]): Rendition[] {
+  if (!streamChoices[0]?.warning) return [...streamChoices, ...files];
+  const playable = files.filter((file) => !file.warning);
+  return [...playable, ...streamChoices, ...files.filter((file) => file.warning)];
 }

@@ -3,13 +3,14 @@
  * extractor reads (Relay prefetched data in the page, GraphQL responses).
  * Media URLs point at `cdn` (a fake *.fbcdn.net in e2e tests), whose files
  * map onto tests/e2e/site: /v/…/<name>.mp4 → streams/mix/<name>.mp4, and
- * /v/…/sample.mp4 → media/sample.mp4.
+ * /v/…/sample.mp4 and fragmented.mp4 → media/.
  */
 
 export const FEED_VIDEO_ID = '9001';
 export const REEL_VIDEO_ID = '9002';
 export const STORY_VIDEO_ID = '9003';
 export const LIVE_VIDEO_ID = '9004';
+export const WATCH_VIDEO_ID = '9005';
 
 const SIGNED = 'efg=eyJ2ZW5jb2RlIn0&_nc_ht=video.fbcdn.net&oh=00_AYB1c2&oe=6745A1B2';
 
@@ -24,14 +25,16 @@ const xmlEscape = (text: string) => text.replace(/&/g, '&amp;');
  * Representation, absolute BaseURLs with signed query strings, AV1 at a
  * higher bandwidth than H.264, and AAC audio.
  */
-export function facebookManifest(cdn: string): string {
+export function facebookManifest(cdn: string, { av1Only = false } = {}): string {
   return [
     '<?xml version="1.0"?>',
     '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" minBufferTime="PT1.500S" type="static" mediaPresentationDuration="PT4.000S" maxSegmentDuration="PT0H0M2.000S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011,http://dashif.org/guidelines/dash264">',
     '<Period duration="PT4.000S">',
     '<AdaptationSet segmentAlignment="true" maxWidth="320" maxHeight="180" maxFrameRate="25" par="16:9" lang="und" subsegmentAlignment="true" subsegmentStartsWithSAP="1">',
     `<Representation id="1095812345v" mimeType="video/mp4" codecs="av01.0.00M.08" width="320" height="180" frameRate="25" sar="1:1" startWithSAP="1" bandwidth="400000" FBQualityClass="sd" FBQualityLabel="180p" FBPlaybackResolutionMos="0:100"><BaseURL>${xmlEscape(cdnUrl(cdn, 'stream-2.mp4'))}</BaseURL><SegmentBase indexRange="834-885" timescale="12800"><Initialization range="0-833"/></SegmentBase></Representation>`,
-    `<Representation id="1095854321v" mimeType="video/mp4" codecs="avc1.64000D" width="320" height="180" frameRate="25" sar="1:1" startWithSAP="1" bandwidth="300000" FBQualityClass="sd" FBQualityLabel="180p"><BaseURL>${xmlEscape(cdnUrl(cdn, 'stream-0.mp4'))}</BaseURL><SegmentBase indexRange="834-885" timescale="12800"><Initialization range="0-833"/></SegmentBase></Representation>`,
+    av1Only
+      ? ''
+      : `<Representation id="1095854321v" mimeType="video/mp4" codecs="avc1.64000D" width="320" height="180" frameRate="25" sar="1:1" startWithSAP="1" bandwidth="300000" FBQualityClass="sd" FBQualityLabel="180p"><BaseURL>${xmlEscape(cdnUrl(cdn, 'stream-0.mp4'))}</BaseURL><SegmentBase indexRange="834-885" timescale="12800"><Initialization range="0-833"/></SegmentBase></Representation>`,
     '</AdaptationSet>',
     '<AdaptationSet segmentAlignment="true" lang="und" subsegmentAlignment="true" subsegmentStartsWithSAP="1">',
     `<Representation id="1095800000a" mimeType="audio/mp4" codecs="mp4a.40.2" audioSamplingRate="44100" startWithSAP="1" bandwidth="48000"><AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="2"/><BaseURL>${xmlEscape(cdnUrl(cdn, 'stream-3.mp4'))}</BaseURL><SegmentBase indexRange="765-816" timescale="44100"><Initialization range="0-764"/></SegmentBase></Representation>`,
@@ -181,6 +184,32 @@ export function liveResponse(cdn: string): string {
         is_live_streaming: true,
         broadcast_status: 'LIVE',
         videoDeliveryLegacyFields: { browser_native_sd_url: cdnUrl(cdn, 'sample.mp4') },
+      },
+    },
+  });
+}
+
+/**
+ * A Watch page video whose stream qualities are all AV1 (as Facebook often
+ * gives Chrome only VP9/AV1), with single files: HD fragmented H.264, SD
+ * standard H.264.
+ */
+export function watchDocument(cdn: string): unknown {
+  return relay('adp_CometVideoHomeQueryRelayPreloader_1', {
+    video: {
+      __typename: 'Video',
+      id: WATCH_VIDEO_ID,
+      title: { text: 'Watch: city at night' },
+      owner: { __typename: 'Page', name: 'Night Shots' },
+      permalink_url: `https://www.facebook.com/watch/?v=${WATCH_VIDEO_ID}`,
+      publish_time: 1730003000,
+      playable_duration_in_ms: 4000,
+      videoDeliveryLegacyFields: {
+        browser_native_hd_url: cdnUrl(cdn, 'fragmented.mp4'),
+        browser_native_sd_url: cdnUrl(cdn, 'sample.mp4'),
+      },
+      videoDeliveryResponseFragment: {
+        videoDeliveryResponseResult: { dash_manifests: [{ manifest_xml: facebookManifest(cdn, { av1Only: true }) }] },
       },
     },
   });

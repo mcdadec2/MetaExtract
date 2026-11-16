@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { isRangePiece } from '../../src/lib/classify';
 import { buildSidecar } from '../../src/lib/sidecar';
-import { candidateFromSiteVideo, displayTitle, mergeSiteCandidate } from '../../src/lib/sites/candidate';
+import {
+  candidateFromSiteVideo,
+  displayTitle,
+  fileChoices,
+  mergeSiteCandidate,
+  playableDefault,
+} from '../../src/lib/sites/candidate';
 import { findFacebookVideos } from '../../src/lib/sites/facebook';
 import { buildReport, genericPath } from '../../src/lib/sites/report';
 import { emptyStats, type SiteVideo } from '../../src/lib/sites/types';
@@ -143,5 +149,37 @@ describe('isRangePiece', () => {
   it('spots byte ranges in the URL', () => {
     expect(isRangePiece(`${cdnUrl(CDN, 'v.mp4')}&bytestart=0&byteend=1023`)).toBe(true);
     expect(isRangePiece(cdnUrl(CDN, 'v.mp4'))).toBe(false);
+  });
+});
+
+describe('choosing a default that plays in QuickTime', () => {
+  const stream = (label: string, warning?: string) => ({ id: label, label, warning });
+
+  it('labels probed files with their codec and warns about the ones QuickTime may not play', () => {
+    expect(
+      fileChoices([
+        { url: 'https://cdn.test/a.mp4', label: 'HD · single MP4 file', probed: true, videoCodec: 'avc1', audioCodec: 'mp4a' },
+        { url: 'https://cdn.test/b.mp4', label: 'SD · single MP4 file', probed: true, videoCodec: 'vp09' },
+        { url: 'https://cdn.test/c.mp4', label: 'SD · single MP4 file' },
+      ]),
+    ).toEqual([
+      expect.objectContaining({ id: 'file:0', label: 'HD · single MP4 file · H.264', warning: undefined }),
+      expect.objectContaining({ id: 'file:1', label: 'SD · single MP4 file · VP9', warning: expect.stringContaining('not in QuickTime') }),
+      expect.objectContaining({ id: 'file:2', label: 'SD · single MP4 file', warning: undefined }),
+    ]);
+  });
+
+  it('keeps stream qualities first when the best one plays everywhere', () => {
+    const order = playableDefault([stream('1080p H.264'), stream('1080p AV1', 'av1')], [stream('HD file')]);
+    expect(order.map((r) => r.id)).toEqual(['1080p H.264', '1080p AV1', 'HD file']);
+  });
+
+  it('puts single files first when the best stream quality may not play in QuickTime', () => {
+    const order = playableDefault(
+      [stream('1080p VP9', 'vp9'), stream('720p VP9', 'vp9')],
+      [stream('HD file'), stream('SD VP9 file', 'vp9'), stream('SD file')],
+    );
+    expect(order.map((r) => r.id)).toEqual(['HD file', 'SD file', '1080p VP9', '720p VP9', 'SD VP9 file']);
+    expect(playableDefault([stream('VP9', 'vp9')], []).map((r) => r.id)).toEqual(['VP9']);
   });
 });

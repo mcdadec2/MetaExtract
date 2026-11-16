@@ -28,7 +28,10 @@ It refuses DRM-protected and live streams with a message saying why.
 are read from the data Facebook already sent to the page, saved at the best
 quality as one MP4 (or as Facebook's own single MP4 file, if you pick it),
 with the poster, caption, post time and post link in the sidecar. Live
-broadcasts are listed but can't be saved yet.
+broadcasts are listed but can't be saved yet. Facebook often gives Chrome
+its best qualities only in VP9 or AV1, which QuickTime can't play; then the
+default choice is Facebook's single MP4 file (checked to be H.264), saved as
+a standard MP4, and the VP9/AV1 qualities stay available with a warning.
 
 If a Facebook video doesn't show up or won't save, open the popup on that
 page and click **Copy diagnostic report**, then paste it into your bug

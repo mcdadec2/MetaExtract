@@ -6,6 +6,19 @@ export type MediaKind = 'progressive' | 'hls' | 'dash';
 /** Which detection tier found the media (see docs/PLAN.md §4.1): site adapters, network, or the DOM. */
 export type DetectionSource = 'site' | 'network' | 'dom';
 
+/** A single-file version of a site video, with what a header probe learned about it. */
+export interface SiteFile {
+  url: string;
+  label: string;
+  /** Set once probed (whatever the outcome). */
+  probed?: boolean;
+  /** Sample entry types, e.g. 'avc1', 'mp4a'. */
+  videoCodec?: string;
+  audioCodec?: string;
+  /** Saved through the engine as a standard MP4 when true. */
+  fragmented?: boolean;
+}
+
 /** What a site adapter knows about a video, for titles, filenames and the sidecar. */
 export interface SiteDetails {
   name: 'facebook';
@@ -43,7 +56,7 @@ export interface MediaCandidate {
   /** A DASH manifest the page already had; read instead of fetching `url`. */
   manifestText?: string;
   /** Single-file versions offered next to a stream's qualities. */
-  files?: { url: string; label: string }[];
+  files?: SiteFile[];
   /** Why it can't be saved (e.g. a live broadcast). */
   blocked?: StreamBlock;
 }

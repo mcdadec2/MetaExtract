@@ -19,6 +19,8 @@ export interface InitInfo {
   tracks: TrackInfo[];
   /** Encrypted sample entries or pssh boxes: DRM, can't be saved. */
   encrypted: boolean;
+  /** Has an mvex box: the samples come in moof/mdat fragments after the moov. */
+  fragmented: boolean;
 }
 
 /** mvhd and mdhd share the layout up to the timescale. */
@@ -71,5 +73,11 @@ export function parseInit(moovBytes: Uint8Array): InitInfo {
       };
     });
   if (tracks.length === 0) throw new Mp4Error('moov has no tracks.');
-  return { mvhd: bytesOf(moovBytes, mvhd), movieTimescale: timescaleOf(moovBytes, mvhd), tracks, encrypted };
+  return {
+    mvhd: bytesOf(moovBytes, mvhd),
+    movieTimescale: timescaleOf(moovBytes, mvhd),
+    tracks,
+    encrypted,
+    fragmented: mvex !== undefined,
+  };
 }

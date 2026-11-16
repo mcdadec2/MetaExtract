@@ -1,7 +1,7 @@
 import { browser, type Browser } from 'wxt/browser';
 import { codecInfo, playbackWarning } from '../lib/codecs';
 import { sidecarFilename } from '../lib/filename';
-import { ACTIVE_STATES, MAX_JOBS_KEPT, type Job } from '../lib/jobs';
+import { ACTIVE_STATES, MAX_JOBS_KEPT, usesEngine, type Job } from '../lib/jobs';
 import type { BackgroundEvent, EngineEvent } from '../lib/messages';
 import { buildSidecar, sidecarDataUrl } from '../lib/sidecar';
 import type { StreamKind } from '../lib/streams/inspect';
@@ -83,7 +83,7 @@ export class JobManager {
   private async recover(): Promise<void> {
     const engineAlive = await hasEngine();
     for (const job of this.jobs) {
-      const orphaned = job.state === 'queued' && job.candidate.kind === 'progressive';
+      const orphaned = job.state === 'queued' && !usesEngine(job);
       if (orphaned || (RUNNING.has(job.state) && !engineAlive)) {
         this.update(job, { state: 'failed', error: 'Interrupted (Chrome or the extension restarted). Retry to start again.' });
       } else if (job.state === 'saving' && job.downloadId !== undefined) {
@@ -95,13 +95,19 @@ export class JobManager {
     await this.pump();
   }
 
-  async enqueueProgressive(candidate: MediaCandidate, filename: string): Promise<Job> {
+  /** `codecs` are what a header probe found (sample entry types), for the warning and sidecar. */
+  async enqueueProgressive(
+    candidate: MediaCandidate,
+    filename: string,
+    codecs: { videoCodec?: string; audioCodec?: string } = {},
+  ): Promise<Job> {
     const job = this.add({
       id: crypto.randomUUID(),
       createdAt: Date.now(),
       candidate,
       filename,
       state: 'queued',
+      ...(codecs.videoCodec || codecs.audioCodec ? describeSaved(codecs.videoCodec, codecs.audioCodec) : {}),
     });
     await this.saveProgressive(job);
     return job;
@@ -120,11 +126,19 @@ export class JobManager {
     }
   }
 
-  async enqueueStream(candidate: MediaCandidate, renditionId: string, renditionLabel: string, filename: string): Promise<Job> {
+  /** A stream, or (`remux`) a fragmented single file to rewrite as a standard MP4. */
+  async enqueueStream(
+    candidate: MediaCandidate,
+    renditionId: string,
+    renditionLabel: string,
+    filename: string,
+    remux = false,
+  ): Promise<Job> {
     const job = this.add({
       id: crypto.randomUUID(),
       createdAt: Date.now(),
       candidate,
+      remux: remux || undefined,
       renditionId,
       renditionLabel,
       filename,
@@ -137,10 +151,10 @@ export class JobManager {
   /** Starts the oldest queued stream when the engine is free. */
   private async pump(): Promise<void> {
     if (this.jobs.some((job) => RUNNING.has(job.state))) return;
-    const next = this.jobs.findLast((job) => job.state === 'queued' && job.candidate.kind !== 'progressive');
+    const next = this.jobs.findLast((job) => job.state === 'queued' && usesEngine(job));
     if (!next) {
       // Nothing running and nothing waiting for a blob URL: free the engine.
-      if (!this.jobs.some((job) => job.state === 'saving' && job.candidate.kind !== 'progressive')) {
+      if (!this.jobs.some((job) => job.state === 'saving' && usesEngine(job))) {
         await closeEngine().catch(() => {});
       }
       return;
@@ -154,7 +168,7 @@ export class JobManager {
         type: 'engine/start',
         spec: {
           id: next.id,
-          kind: next.candidate.kind as StreamKind,
+          kind: next.remux ? 'file' : (next.candidate.kind as StreamKind),
           manifestUrl: next.candidate.url,
           manifestText: next.candidate.manifestText,
           renditionId: next.renditionId ?? '',
@@ -256,7 +270,7 @@ export class JobManager {
 
   /** Lets the engine drop the finished file once Chrome has it (or gave up). */
   private async release(job: Job): Promise<void> {
-    if (job.candidate.kind === 'progressive') return;
+    if (!usesEngine(job)) return;
     if (await hasEngine()) {
       await browser.runtime.sendMessage({ type: 'engine/release', jobId: job.id }).catch(() => {});
     }
@@ -283,7 +297,7 @@ export class JobManager {
     const job = this.get(id);
     if (!job || (job.state !== 'failed' && job.state !== 'canceled')) return;
     this.update(job, { state: 'queued', progress: undefined, bytes: undefined, error: undefined, downloadId: undefined });
-    if (job.candidate.kind === 'progressive') await this.saveProgressive(job);
+    if (!usesEngine(job)) await this.saveProgressive(job);
     else await this.pump();
   }
 

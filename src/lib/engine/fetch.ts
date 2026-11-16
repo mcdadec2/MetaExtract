@@ -121,3 +121,49 @@ export async function streamFile(
     }
   }
 }
+
+/**
+ * Reads up to `length` bytes at `offset` with a Range request, and stops
+ * reading as soon as it has them, so a server that ignores Range and sends
+ * the whole file costs only what was read. Such a server can't serve a
+ * later offset at all; that's an error.
+ */
+export async function fetchRange(
+  fetchFn: typeof fetch,
+  url: string,
+  offset: number,
+  length: number,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  const controller = new AbortController();
+  const abort = () => controller.abort(signal.reason);
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    const response = await fetchWithRetry(fetchFn, url, controller.signal, {
+      Range: `bytes=${offset}-${offset + length - 1}`,
+    });
+    if (response.status !== 206 && offset > 0) throw new Error('The server doesn’t support range requests.');
+    const reader = response.body!.getReader();
+    const parts: Uint8Array[] = [];
+    let received = 0;
+    while (received < length) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      received += value.length;
+    }
+    const bytes = new Uint8Array(Math.min(received, length));
+    let at = 0;
+    for (const part of parts) {
+      const take = Math.min(part.length, bytes.length - at);
+      bytes.set(part.subarray(0, take), at);
+      at += take;
+      if (at === bytes.length) break;
+    }
+    return bytes;
+  } finally {
+    // Drop whatever is still coming.
+    controller.abort();
+    signal.removeEventListener('abort', abort);
+  }
+}

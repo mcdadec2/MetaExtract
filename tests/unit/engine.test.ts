@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { HttpError } from '../../src/lib/engine/fetch';
+import { readBoxes } from '../../src/lib/mp4/box';
 import { runStreamJob, type StreamJobSpec } from '../../src/lib/engine/run-job';
 import { fixtureBytes, fixtureFetch, ORIGIN } from './fixtures';
-import { hasFfprobe, probe } from './media-check';
+import { hasFfprobe, packets, probe } from './media-check';
 import { MemoryStorage } from './memory-file';
 
 const S = `${ORIGIN}/streams`;
@@ -49,6 +50,16 @@ describe('runStreamJob', () => {
     expect([...storage.files.keys()]).toEqual(['job1.mp4']);
     expect(progress.at(-1)).toBe(1);
     expect(hosts).toEqual([['cdn.test']]);
+  });
+
+  it.skipIf(!hasFfprobe)('rewrites a fragmented single file as a standard MP4, every packet unchanged', async () => {
+    const url = `${ORIGIN}/media/fragmented.mp4`;
+    const { result, output } = await run({ id: 'job1', kind: 'file', manifestUrl: url, renditionId: '' });
+    expect([result.videoCodec, result.audioCodec]).toEqual(['avc1', 'mp4a']);
+    expect(readBoxes(output).map((b) => b.type)).toEqual(['ftyp', 'moov', 'mdat']);
+    const source = fixtureBytes(url);
+    expect(packets(output, 'v:0')).toEqual(packets(source, 'v:0'));
+    expect(probe(output).decodeErrors).toBe('');
   });
 
   it('retries transient errors', async () => {

@@ -70,3 +70,8 @@ ffmpeg -loglevel error -y "${src[@]}" -map 0:v -map 0:v -map 0:v -map 1:a -pix_f
   -c:v:2 libsvtav1 -preset:v:2 12 -g:v:2 25 -b:v:2 400k "${aac[@]}" \
   -f dash -seg_duration 1 -single_file 1 -single_file_name 'stream-$RepresentationID$.mp4' \
   -adaptation_sets "id=0,streams=0 id=1,streams=1 id=2,streams=2 id=3,streams=3" mix/manifest.mpd 2>/dev/null
+
+# A single muxed file in fragments (moov, then moof/mdat pairs), as some
+# sites serve "single file" downloads; QuickTime may refuse it as it is.
+ffmpeg -loglevel error -y "${src[@]}" "${x264[@]}" -b:v 300k "${aac[@]}" \
+  -movflags frag_keyframe+empty_moov+default_base_moof ../media/fragmented.mp4

@@ -417,7 +417,15 @@ Each phase ends with something shippable and testable.
   longer listed as files.
 - Tested end to end against a local HTTPS fake of `www.facebook.com` and
   `*.fbcdn.net` (Chrome's resolver points them at it), with feed, reel
-  (XHR), story (fetch) and live pages. Not yet tested on the real site.
+  (XHR), story (fetch) and live pages. Works on the real site (user-confirmed), but the downloads first played only
+  in Chrome:
+- QuickTime fix: Facebook often offers Chrome only VP9/AV1 stream
+  qualities. The single MP4 files are now probed (the moov box, read with
+  small range requests that skip the media) for codecs and fragmentation;
+  when the best stream quality wouldn't play in QuickTime, files that would
+  (or whose codec is unknown) become the default, labeled with their codec.
+  A fragmented file is rewritten by the engine as a standard MP4 instead of
+  being saved as it is.
 
 **Phase 4: Universal fallbacks**
 - MSE capture with OPFS-backed buffering and explicit init-segment tracking.

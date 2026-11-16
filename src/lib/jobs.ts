@@ -12,6 +12,8 @@ export interface Job {
   candidate: MediaCandidate;
   renditionId?: string;
   renditionLabel?: string;
+  /** A fragmented single file, rewritten by the engine as a standard MP4. */
+  remux?: boolean;
   filename: string;
   state: JobState;
   /** 0..1 while downloading. */
@@ -32,3 +34,8 @@ export interface Job {
 }
 
 export const MAX_JOBS_KEPT = 100;
+
+/** Whether the job runs in the offscreen engine (streams and remuxed files) or goes straight to chrome.downloads. */
+export function usesEngine(job: Job): boolean {
+  return job.remux === true || job.candidate.kind !== 'progressive';
+}

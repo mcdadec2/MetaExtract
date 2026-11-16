@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { readBoxes } from '../../src/lib/mp4/box';
 import { hasFfprobe, probe } from '../unit/media-check';
 import { expect, test } from './fixtures';
 import { openPopup, openSidePanel, tabIdFor, waitForSaved } from './helpers';
@@ -26,7 +27,7 @@ test('saves a feed video from the page data, as one MP4 with post details', asyn
   await expect(row.getByLabel('Quality').locator('option')).toHaveText([
     '180p · 348 kbps · H.264',
     '180p · 448 kbps · AV1',
-    'HD · single MP4 file',
+    'HD · single MP4 file · H.264',
   ]);
   expect(facebook.cdnRequests.some((path) => path.includes('bytestart=0'))).toBe(true);
 
@@ -64,7 +65,7 @@ test('picks up a reel from a GraphQL response and saves its single file', async 
   await expect(row).toContainText('Reel caption');
   await expect(row).toContainText('Facebook reel');
   await expect(row).toContainText('Grace Hopper');
-  await row.getByLabel('Quality').selectOption({ label: 'SD · single MP4 file' });
+  await row.getByLabel('Quality').selectOption({ label: 'SD · single MP4 file · H.264' });
   await row.getByRole('button', { name: 'Download' }).click();
   const [json, mp4] = await waitForSaved(downloadsDir, 2);
   expect(readFileSync(mp4!)).toEqual(readFileSync('tests/e2e/site/media/sample.mp4'));
@@ -86,6 +87,50 @@ test('picks up a story from a fetch() response', async ({ page, serviceWorker, e
   expect(JSON.parse(readFileSync(json!, 'utf8'))).toMatchObject({ kind: 'story', author: 'Alan Turing' });
 });
 
+test('defaults to the H.264 single file when the stream is only AV1, and saves it as a standard MP4', async ({
+  page,
+  serviceWorker,
+  extensionId,
+  downloadsDir,
+}) => {
+  test.skip(!hasFfprobe, 'needs ffmpeg to check the output');
+  await page.goto('https://www.facebook.com/watch/?v=9005');
+  const popup = await openPopup(page, extensionId, await tabIdFor(serviceWorker, page));
+  const row = popup.locator('.row');
+  await expect(row).toContainText('Watch: city at night');
+  const quality = row.getByLabel('Quality');
+  await expect(quality.locator('option')).toHaveText([
+    'HD · single MP4 file · H.264',
+    'SD · single MP4 file · H.264',
+    '180p · 448 kbps · AV1',
+  ]);
+  await expect(quality).toHaveValue('file:0');
+  await expect(row.locator('.warning')).toHaveCount(0);
+
+  // The HD file is fragmented: the engine rewrites it as a standard MP4.
+  await row.getByRole('button', { name: 'Download' }).click();
+  const panel = await openSidePanel(page, extensionId);
+  const job = panel.locator('.job').first();
+  await expect(job).toHaveAttribute('data-state', 'done', { timeout: 20_000 });
+  await expect(job.locator('.warning')).toHaveCount(0);
+  const [json, mp4] = await waitForSaved(downloadsDir, 2);
+  const bytes = new Uint8Array(readFileSync(mp4!));
+  expect(readBoxes(bytes).map((b) => b.type)).toEqual(['ftyp', 'moov', 'mdat']);
+  const media = probe(mp4!);
+  expect(media.streams.map((s) => s.codec_tag_string)).toEqual(['avc1', 'mp4a']);
+  expect(media.decodeErrors).toBe('');
+  expect(JSON.parse(readFileSync(json!, 'utf8'))).toMatchObject({
+    title: 'Watch: city at night',
+    author: 'Night Shots',
+    videoCodec: 'H.264',
+    audioCodec: 'AAC',
+  });
+
+  // Choosing the AV1 quality warns before downloading.
+  await quality.selectOption({ label: '180p · 448 kbps · AV1' });
+  await expect(row.locator('.warning')).toContainText('AV1 hardware');
+});
+
 test('says a live broadcast can’t be saved', async ({ page, serviceWorker, extensionId }) => {
   await page.goto('https://www.facebook.com/live');
   const popup = await openPopup(page, extensionId, await tabIdFor(serviceWorker, page));
@@ -104,7 +149,15 @@ test('copies a diagnostic report without URLs or names', async ({ page, serviceW
     page: { host: 'www.facebook.com', path: '/' },
     adapter: { videoNodes: 1, withDash: 1, withFiles: 1, documents: { page: 1 } },
     facebookCdnRequests: { rangePieces: 1 },
-    found: [{ source: 'site', kind: 'dash', inlineManifest: true, singleFiles: 1 }],
+    found: [
+      {
+        source: 'site',
+        kind: 'dash',
+        inlineManifest: true,
+        qualities: ['180p · 348 kbps · H.264', '180p · 448 kbps · AV1', 'HD · single MP4 file · H.264'],
+        singleFiles: [{ quality: 'HD · single MP4 file', probed: true, videoCodec: 'avc1', audioCodec: 'mp4a', fragmented: false }],
+      },
+    ],
   });
   expect(text).not.toMatch(/https?:|Ada|launch/);
 });
