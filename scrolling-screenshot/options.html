@@ -1,0 +1,60 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Scrolling Screenshot settings</title>
+<style>
+  body { font: 14px system-ui, sans-serif; max-width: 560px; margin: 32px auto; padding: 0 16px; color: #202124; }
+  h1 { font-size: 20px; }
+  label { display: block; margin-top: 18px; font-weight: 600; }
+  input[type=number], input[type=text] { width: 200px; padding: 6px; font-size: 14px; margin-top: 4px; }
+  .hint { color: #5f6368; font-size: 12px; font-weight: normal; margin-top: 3px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-weight: 600; }
+  .check input { margin-top: 3px; }
+  button { margin-top: 24px; padding: 8px 18px; font-size: 14px; border-radius: 6px; border: 1px solid #1a73e8; background: #1a73e8; color: #fff; cursor: pointer; }
+  button.secondary { background: #fff; color: #1a73e8; margin-left: 8px; }
+  #saved { color: #188038; margin-left: 12px; }
+</style>
+</head>
+<body>
+  <h1>Scrolling Screenshot settings</h1>
+
+  <label for="maxLength">Max length (pixels)
+    <div class="hint">The capture stops once this much of the page has been captured. A typical screen is about 900px.</div>
+  </label>
+  <input type="number" id="maxLength" min="500" step="500">
+
+  <label for="scrollDelay">Scroll delay (milliseconds)
+    <div class="hint">How long to wait after each scroll before capturing, so feeds can load. Minimum 600 (a Chrome limit), maximum 20000.</div>
+  </label>
+  <input type="number" id="scrollDelay" min="600" max="20000" step="100">
+
+  <label for="endRetries">Extra waits at the end of the page
+    <div class="hint">When the page stops scrolling, wait this many more times for new posts before finishing.</div>
+  </label>
+  <input type="number" id="endRetries" min="0" max="20" step="1">
+
+  <label for="scrollOverlap">Scroll overlap (pixels)
+    <div class="hint">Scroll slightly less than a full screen each time. Leave at 0 unless parts of the page get skipped.</div>
+  </label>
+  <input type="number" id="scrollOverlap" min="0" max="500" step="10">
+
+  <label for="folder">Save folder (inside Downloads)
+    <div class="hint">Leave empty to save directly into Downloads.</div>
+  </label>
+  <input type="text" id="folder">
+
+  <label class="check"><input type="checkbox" id="startAtTop">
+    <span>Start from the top of the page<div class="hint">Off: start from where you are scrolled to.</div></span>
+  </label>
+
+  <label class="check"><input type="checkbox" id="hideFixed">
+    <span>Hide sticky headers and pop-ups after the first screen<div class="hint">Stops site headers from repeating down the image.</div></span>
+  </label>
+
+  <button id="save">Save</button><button class="secondary" id="reset">Restore defaults</button><span id="saved"></span>
+
+  <script src="settings.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

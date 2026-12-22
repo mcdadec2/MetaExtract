@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Scrolling Screenshot",
+  "version": "1.2.0",
+  "description": "Slowly scrolls the current tab, lets feeds load, and saves the whole thing as one PNG plus a metadata .txt file.",
+  "permissions": ["activeTab", "scripting", "downloads", "storage"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Scrolling Screenshot",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+  },
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+S" }, "description": "Open Scrolling Screenshot" }
+  }
+}
