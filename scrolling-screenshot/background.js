@@ -40,6 +40,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (job) {
       job.stopRequested = true;
       if (job.wake) job.wake();
+      if (job.phase === "saving") job.saveAborted = true;
       if (job.abortSave) job.abortSave();
     }
     sendResponse({ ok: true });
@@ -141,7 +142,7 @@ async function runCapture() {
     job.start = state;
     const startPos = state.pos;
     const clip0Top = state.clip.top;
-    let slowSteps = 0;
+    let slowSteps = 0, pendingGap = null;
 
     while (true) {
       job.phase = "capturing";
@@ -163,6 +164,7 @@ async function runCapture() {
         left: clip.left, width: clip.width, top: clip.top, bottom: clip.top + clip.height,
         cutTop: first ? 0 : state.topBar, cutBottom: state.bottomBar
       });
+      if (pendingGap) { job.gaps.push(pendingGap); pendingGap = null; }
       job.log.push({ at: Date.now(), pos: state.pos, scrollHeight: state.scrollHeight, url: state.url, topBar: state.topBar, bottomBar: state.bottomBar });
       const bottom = shift + clip.top + clip.height;
       job.coveredPx = Math.min(settings.maxLength, Math.max(job.coveredPx, bottom));
@@ -206,10 +208,11 @@ async function runCapture() {
         if (back.pos <= state.pos + 0.5) break;
         next = back;
       }
-      // Still not lined up (a page that fights the scrolling): rows were
-      // skipped. Say so in the .txt rather than hide it.
-      const gap = next.pos + next.topBar - reach;
-      if (gap > 0.5) job.gaps.push({ after: job.frames.length, px: Math.round(gap) });
+      // Still not lined up (a page that fights the scrolling): rows between
+      // this screen's last clean row and the next one's first were skipped.
+      // Say so in the .txt (once that screen is actually captured).
+      const gap = next.pos + next.topBar - (state.pos + state.clip.height - state.bottomBar);
+      pendingGap = gap > 0.5 ? { after: job.frames.length, px: Math.round(gap) } : null;
       if (next.pos - state.pos < Math.max(8, state.clip.height * 0.05)) {
         if (++slowSteps > 20) throw new Stop("the page scrolls too little per screen");
       } else {
@@ -226,9 +229,13 @@ async function runCapture() {
     if (e instanceof Stop) {
       stopReason = e.message;
     } else {
-      console.error(e);
-      job.error = String(e.message || e);
       stopReason = describeError(e);
+      // A closed tab, or a page the extension lost access to (activeTab ends
+      // when the tab goes to another site), is a normal stop, not an error.
+      if (stopReason.startsWith("error: ")) {
+        console.error(e);
+        job.error = String(e.message || e);
+      }
     }
     cutShort = true;
   } finally {
@@ -406,13 +413,14 @@ async function download(blob, folder, name) {
       id = await startDownload(url, folder + name);
       item = await downloadFinished(id);
     } catch (e) {
-      // A cancelled Save As dialog is the user's choice; don't ask again.
-      if (/USER_CANCELED/.test(String(e.message))) throw e;
       // Chrome reports some folder problems when the download starts
       // ("Invalid filename"), others only while writing (a file with the
-      // folder's name, a path too long). Save into Downloads itself rather
-      // than lose the capture.
-      job.folderRejected = true;
+      // folder's name, a path too long). For those, save into Downloads
+      // itself rather than lose the capture. Anything else (a cancelled Save
+      // As dialog, a full disk) isn't about the folder: pass it on.
+      const m = String(e.message || e);
+      if (!/invalid filename|FILE_NAME_TOO_LONG|FILE_ACCESS_DENIED|FILE_FAILED/i.test(m)) throw e;
+      job.folderRejected = m;
       if (id != null) chrome.downloads.erase({ id }).catch(() => {});
     }
   }
@@ -437,21 +445,27 @@ function startDownload(url, filename) {
 }
 
 // Resolves with the finished download item, or { pending: true } if Chrome
-// hasn't finished within a minute or the user pressed Stop meanwhile (for
-// example while a Save As dialog is open), so the job never hangs.
+// hasn't finished within a minute or the user pressed Stop while saving (for
+// example with a Save As dialog open), so the job never hangs.
 function downloadFinished(id) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearInterval(timer);
       if (job && job.abortSave === abort) job.abortSave = null;
       chrome.downloads.onChanged.removeListener(onChanged);
       fn(value);
     };
     const abort = () => finish(resolve, { pending: true });
-    const timer = setTimeout(abort, 60000);
+    // Poll as well as listen: each search() keeps the service worker
+    // awake, so the one-minute limit is actually reached.
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (Date.now() - started > 60000) abort();
+      else check().catch((e) => finish(reject, e));
+    }, 5000);
     const check = async () => {
       const [item] = await chrome.downloads.search({ id });
       if (!item) finish(reject, new Error("the download was removed before it finished"));
@@ -462,7 +476,11 @@ function downloadFinished(id) {
     // Listen first: a small data URL can finish before search() returns.
     chrome.downloads.onChanged.addListener(onChanged);
     if (job) job.abortSave = abort;
-    check().catch((e) => finish(reject, e));
+    check().then(
+      // Stop was pressed while saving: don't wait for the remaining files.
+      () => { if (job && job.saveAborted) abort(); },
+      (e) => finish(reject, e)
+    );
   });
 }
 
@@ -510,7 +528,7 @@ function buildMetadata({ stopReason, width, totalHeight, cssHeight, scale, measu
     `Captured height: ${Math.round(cssHeight)} CSS px`,
     `Image size: ${width} x ${totalHeight} px${partCount > 1 ? ` (split into ${partCount} parts)` : ""}`,
     `Image file(s): ${saved.map((s) => s.name).join(", ")}`,
-    `Saved in: ${job.folderRejected ? "Downloads (Chrome refused the save folder name)" : "Downloads/" + sanitizeFolder(settings.folder)}`,
+    `Saved in: ${job.folderRejected ? `Downloads (saving into the folder "${sanitizeFolder(settings.folder)}" failed: ${job.folderRejected})` : "Downloads/" + sanitizeFolder(settings.folder)}`,
     `Fixed elements hidden: ${hidden ? `${hidden.hidden} (${hidden.keptLarge} page-sized ones left visible)` : "none (setting off)"}`,
     `Rows skipped: ${job.gaps.length ? job.gaps.map((g) => `${g.px}px after screen ${g.after}`).join(", ") + " (the page would not scroll to the exact position needed)" : "none"}`,
     "",
@@ -715,15 +733,26 @@ function pagePrepare(startAtTop) {
       // sticky table headings) cover page content, so later screens leave
       // those rows out. Probe a few points along each edge for a fixed or
       // sticky element, then just past it for another one stacked on it.
-      const barOf = (hit) => {
+      // Sticky only counts when it sticks to that edge: a table's pinned
+      // first column (sticky left) is content.
+      const barOf = (hit, fromTop) => {
         let found = null;
         for (let e = hit; e && e !== root && e !== document.body; e = parentOf(e)) {
           if (el && inside(el, e)) break; // the panel and what wraps it aren't bars
-          const p = getComputedStyle(e).position;
-          if (p === "fixed" || p === "sticky") found = e;
+          const cs = getComputedStyle(e);
+          if (cs.position === "fixed" || (cs.position === "sticky" && (fromTop ? cs.top : cs.bottom) !== "auto")) found = e;
         }
         return found;
       };
+      // Hit tests during the probe also find elements that aren't drawn.
+      const unseen = (e) => {
+        for (; e && e !== root; e = parentOf(e)) {
+          const cs = getComputedStyle(e);
+          if (cs.opacity === "0" || cs.visibility === "hidden") return true;
+        }
+        return false;
+      };
+      const mid = clip.left + clip.width / 2;
       const xs = [0.05, 0.25, 0.5, 0.75, 0.95].map((f) => clip.left + clip.width * f);
       const cover = (fromTop) => {
         let c = 0;
@@ -732,13 +761,16 @@ function pagePrepare(startAtTop) {
           let reach = c;
           for (const x of xs) {
             for (const hit of document.elementsFromPoint(x, y)) {
-              const bar = barOf(descend(hit, x, y));
+              const top = descend(hit, x, y);
+              if (unseen(top)) continue; // only the probe made it hittable
+              const bar = barOf(top, fromTop);
               if (!bar) break; // page content is on top here
               const r = bar.getBoundingClientRect();
-              // A page-sized layer is not a bar: look under it. Anything
-              // smaller counts, even a floating button: leaving out its rows
-              // only means a slightly shorter step.
+              // Not bars, so look under them: a page-sized layer, and a narrow
+              // rail or widget off to the side (a sticky sidebar or ad). A
+              // narrow bar across the middle (a centred column's header) counts.
               if (r.height > clip.height * 0.5) continue;
+              if (r.width < clip.width * 0.3 && !(r.left < mid && r.right > mid)) continue;
               reach = Math.max(reach, fromTop ? r.bottom - clip.top : clip.top + clip.height - r.top);
               break;
             }
@@ -758,7 +790,8 @@ function pagePrepare(startAtTop) {
       document.adoptedStyleSheets = [...sheets, probe];
       try {
         topBar = cover(true);
-        bottomBar = cover(false);
+        // Together the bars may not take more than 60% of the screen.
+        bottomBar = Math.min(cover(false), Math.max(0, clip.height * 0.6 - topBar));
       } finally {
         document.adoptedStyleSheets = sheets;
       }
@@ -786,7 +819,23 @@ function pagePrepare(startAtTop) {
       const isOverlay = (layer, r) => {
         const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
         const hit = document.elementFromPoint(cx, cy);
-        if (!hit || !inside(descend(hit, cx, cy), layer)) return false;
+        const deep = hit && descend(hit, cx, cy);
+        if (!deep || deep === layer || !inside(deep, layer)) return false;
+        // Something much smaller than the layer (a dialog) sits at the centre.
+        let small = false;
+        for (let e = deep; e && e !== layer; e = parentOf(e)) {
+          const er = e.getBoundingClientRect();
+          if (er.width * er.height < 0.5 * r.width * r.height) { small = true; break; }
+        }
+        if (!small) return false;
+        // A layer drawn by a canvas, video, map or image that fills it is page
+        // content (scrollytelling maps, video backgrounds), even with a
+        // caption at the centre.
+        const media = layer.matches("canvas,video,iframe,img,svg") ? [layer] : layer.querySelectorAll("canvas,video,iframe,img,svg");
+        for (const m of media) {
+          const mr = m.getBoundingClientRect();
+          if (mr.width * mr.height >= 0.5 * r.width * r.height) return false;
+        }
         if (layer.scrollHeight > layer.clientHeight + 1) return false;
         for (const c of layer.children) {
           const cr = c.getBoundingClientRect();

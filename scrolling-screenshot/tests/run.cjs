@@ -217,6 +217,44 @@ test("a cancelled image download still saves the .txt and reports it", { dpr: 1 
   if (r.result.ok || !/image was not saved/.test(r.result.error)) throw new Error(`result: ${JSON.stringify(r.result)}`);
 });
 
+// --- cases from the second review
+
+const screens = (r) => Number(line(text(r.files, ".txt"), "Screens captured"));
+
+test("table with a pinned first column: normal speed, nothing skipped", { dpr: 1 }, async (env, base) => {
+  // Tall rows: each probe pass then reaches a whole row further.
+  const r = await capture(env, `${base}/bands.html?n=60&bandh=140&pincol=1`, { settings: { hideFixed: false }, timeoutMs: 90000 });
+  const png = expectOneCompletePng(r);
+  const img = await decodeColumns(env, png, [600]);
+  const res = checkBands(img.cols[0], 140);
+  if (res.problems.length || res.first !== 0 || res.last !== 59) throw new Error(`${res.problems.slice(0, 4).join("; ")} bands ${res.first}..${res.last}`);
+  if (screens(r) > 16) throw new Error(`${screens(r)} screens for an 8400px page`);
+});
+
+test("short sticky sidebar is not treated as a header", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=900&rail=250`, { settings: { hideFixed: false } });
+  const b = await bandsCheck(env, r, 1, { x: 10 });
+  if (b.first !== 0 || b.last !== 899) throw new Error(`bands ${b.first}..${b.last}`);
+  if (screens(r) > 8) throw new Error(`${screens(r)} screens for a 3600px page`);
+});
+
+test("invisible sticky menu is not a bar", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=900&sticky=60&ghost=1`, { settings: { hideFixed: false } });
+  const b = await bandsCheck(env, r, 1, { top: 60 });
+  if (b.first !== 0 || b.last !== 899) throw new Error(`bands ${b.first}..${b.last}`);
+  if (screens(r) > 8) throw new Error(`${screens(r)} screens for a 3600px page`);
+});
+
+test("fixed full-screen map behind the content stays (hide on)", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=900&map=1`, { settings: { hideFixed: true } });
+  const png = expectOneCompletePng(r);
+  const img = await decodeColumns(env, png, [10, 800]);
+  const teal = img.cols[1].filter(([r, g, b]) => r === 0 && g === 128 && b === 128).length;
+  if (teal < img.height * 0.9) throw new Error(`map in ${teal} of ${img.height} rows`);
+  const res = checkBands(img.cols[0], 4);
+  if (res.problems.length || res.last !== 899) throw new Error(res.problems.slice(0, 4).join("; "));
+});
+
 // --- robustness
 
 test("tab closed mid-capture: what was captured is still saved", { dpr: 1 }, async (env, base) => {

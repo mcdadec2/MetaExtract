@@ -5,7 +5,7 @@
 <title>Bands test page</title>
 <style>
   html, body { margin: 0; padding: 0; background: #fff; }
-  .band { height: 4px; }
+  .band { height: var(--bandh, 4px); }
   #header { background: rgb(255, 0, 255); width: 100%; }
   #banner { position: fixed; left: 0; right: 0; bottom: 0; height: 50px; background: rgb(0, 255, 0); }
   #sub { position: sticky; top: 0; height: 24px; background: rgb(0, 0, 255); }
@@ -15,7 +15,8 @@
 <body>
 <script>
 // Query options:
-//   n=<bands>           number of 4px bands (default 1200)
+//   n=<bands>           number of bands (default 1200)
+//   bandh=<px>          band height (default 4)
 //   sticky=<px>         sticky site header of that height (window mode)
 //   panel=<px>          header of that height above an inner scrolling panel
 //   collapse=<px>       with panel: header shrinks to this height once the panel scrolls
@@ -32,10 +33,28 @@
 //   modal=1             a full-screen dimmed overlay with a dialog, shown from the start
 //   shadowbanner=1      a fixed 50px bottom banner inside a closed shadow root
 //   idclash=1           an element with id="__scrollShot"
+//   rail=<px>           a 200px-wide sticky sidebar of that height on the right
+//   ghost=1             with sticky: an invisible (opacity 0) sticky menu below the header
+//   pincol=1            bands as table rows whose first cell is pinned (sticky left)
+//   map=1               a fixed full-screen canvas "map" behind a 300px column of bands
 const q = new URLSearchParams(location.search);
 const n = Number(q.get("n") || 1200);
+if (q.get("bandh")) document.documentElement.style.setProperty("--bandh", q.get("bandh") + "px");
 const color = (i) => `rgb(${i % 200}, ${30 + 20 * Math.floor(i / 200)}, 100)`;
+function bandsTable(parent) {
+  const t = document.createElement("table");
+  t.style.cssText = "border-collapse:collapse;width:100%";
+  for (let i = 0; i < n; i++) {
+    const tr = t.insertRow();
+    for (const sticky of [true, false]) {
+      const td = tr.insertCell();
+      td.style.cssText = `height:${q.get("bandh") || 4}px;padding:0;background:${color(i)}` + (sticky ? ";position:sticky;left:0;width:120px" : "");
+    }
+  }
+  parent.appendChild(t);
+}
 function bands(parent) {
+  if (q.get("pincol")) return bandsTable(parent);
   const snap = Number(q.get("snap") || 0);
   let section = parent;
   for (let i = 0; i < n; i++) {
@@ -88,6 +107,16 @@ if (q.get("panel")) {
     });
   }
 } else {
+  if (q.get("map")) {
+    const map = document.createElement("div");
+    map.style.cssText = "position:fixed;top:0;left:0;width:100vw;height:100vh";
+    const c = document.createElement("canvas");
+    c.width = 100; c.height = 100;
+    c.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
+    const g = c.getContext("2d"); g.fillStyle = "rgb(0,128,128)"; g.fillRect(0, 0, 100, 100);
+    map.appendChild(c);
+    document.body.appendChild(map);
+  }
   if (q.get("sticky")) {
     const header = document.createElement("div");
     header.id = "header";
@@ -96,7 +125,29 @@ if (q.get("panel")) {
     if (q.get("pe")) header.style.pointerEvents = "none";
     document.body.appendChild(header);
   }
-  bands(document.body);
+  if (q.get("ghost")) {
+    const g = document.createElement("div");
+    g.style.cssText = `position:sticky;top:${q.get("sticky")}px;height:250px;margin-bottom:-250px;opacity:0;pointer-events:none;background:#f00;z-index:4`;
+    document.body.appendChild(g);
+  }
+  if (q.get("rail")) {
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "display:flex;align-items:flex-start";
+    const main = document.createElement("div");
+    main.style.cssText = "flex:1";
+    const aside = document.createElement("div");
+    aside.style.cssText = `position:sticky;top:0;width:200px;height:${q.get("rail")}px;background:rgb(255,128,0);flex:none`;
+    wrap.append(main, aside);
+    document.body.appendChild(wrap);
+    bands(main);
+  } else if (q.get("map")) {
+    const col = document.createElement("div");
+    col.style.cssText = "position:relative;z-index:1;width:300px";
+    document.body.appendChild(col);
+    bands(col);
+  } else {
+    bands(document.body);
+  }
 }
 if (q.get("snap")) document.documentElement.style.scrollSnapType = "y mandatory";
 if (q.get("fixed")) {
