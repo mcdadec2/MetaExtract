@@ -20,6 +20,9 @@ function read() {
   s.scrollDelay = Math.min(20000, Math.max(600, s.scrollDelay || DEFAULT_SETTINGS.scrollDelay));
   s.endRetries = Math.min(20, Math.max(0, s.endRetries || 0));
   s.scrollOverlap = Math.min(500, Math.max(0, s.scrollOverlap || 0));
+  // Saved the way it will be used, so a name Chrome would refuse is fixed now
+  // rather than at the end of a long capture.
+  s.folder = sanitizeFolder(s.folder).replace(/\/$/, "");
   return s;
 }
 
@@ -32,8 +35,9 @@ function flash(msg) {
 getSettings().then(fill);
 
 document.getElementById("save").addEventListener("click", () => {
+  const typed = document.getElementById("folder").value.trim();
   const s = read();
-  chrome.storage.sync.set(s, () => { fill(s); flash("Saved"); });
+  chrome.storage.sync.set(s, () => { fill(s); flash(s.folder !== typed ? "Saved (folder name adjusted)" : "Saved"); });
 });
 
 document.getElementById("reset").addEventListener("click", () => {

@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Scrolling Screenshot settings</title>
@@ -35,12 +35,12 @@
   <input type="number" id="endRetries" min="0" max="20" step="1">
 
   <label for="scrollOverlap">Scroll overlap (pixels)
-    <div class="hint">Scroll slightly less than a full screen each time. Leave at 0 unless parts of the page get skipped.</div>
+    <div class="hint">Extra overlap between screens. Screens always overlap by a couple of pixels, so 0 is right for most pages.</div>
   </label>
   <input type="number" id="scrollOverlap" min="0" max="500" step="10">
 
   <label for="folder">Save folder (inside Downloads)
-    <div class="hint">Leave empty to save directly into Downloads.</div>
+    <div class="hint">Leave empty to save directly into Downloads. Use / for a folder inside a folder. Characters Windows doesn't allow are replaced.</div>
   </label>
   <input type="text" id="folder">
 
@@ -49,12 +49,13 @@
   </label>
 
   <label class="check"><input type="checkbox" id="hideFixed">
-    <span>Hide sticky headers and pop-ups after the first screen<div class="hint">Stops site headers from repeating down the image.</div></span>
+    <span>Hide fixed banners and pop-ups after the first screen<div class="hint">Hides chat buttons, cookie bars and other elements fixed to the window so they don't repeat down the image. Headers that stick to the top are left out of later screens either way.</div></span>
   </label>
 
-  <button id="save">Save</button><button class="secondary" id="reset">Restore defaults</button><span id="saved"></span>
+  <button id="save">Save</button><button class="secondary" id="reset">Restore defaults</button><span id="saved" role="status" aria-live="polite"></span>
 
   <script src="settings.js"></script>
+  <script src="names.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

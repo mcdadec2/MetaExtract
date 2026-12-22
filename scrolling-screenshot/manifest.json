@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Scrolling Screenshot",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Slowly scrolls the current tab, lets feeds load, and saves the whole thing as one PNG plus a metadata .txt file.",
   "permissions": ["activeTab", "scripting", "downloads", "storage"],
   "background": { "service_worker": "background.js" },

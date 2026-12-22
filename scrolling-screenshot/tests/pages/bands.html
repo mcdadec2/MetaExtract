@@ -1,0 +1,85 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Bands test page</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #fff; }
+  .band { height: 4px; }
+  #header { background: rgb(255, 0, 255); width: 100%; }
+  #banner { position: fixed; left: 0; right: 0; bottom: 0; height: 50px; background: rgb(0, 255, 0); }
+  #sub { position: sticky; top: 0; height: 24px; background: rgb(0, 0, 255); }
+  .wide { width: 2400px; height: 4px; background: rgb(255, 255, 0); }
+</style>
+</head>
+<body>
+<script>
+// Query options:
+//   n=<bands>           number of 4px bands (default 1200)
+//   sticky=<px>         sticky site header of that height (window mode)
+//   panel=<px>          header of that height above an inner scrolling panel
+//   collapse=<px>       with panel: header shrinks to this height once the panel scrolls
+//   wide=1              add horizontal overflow (shows a horizontal scrollbar)
+//   banner=<ms>         a fixed bottom banner appears after <ms>
+//   sub=<band>          an in-content sticky sub-heading before that band
+//   reveal=<px>         a fixed header of that height that appears once scrolled past 300px
+//   wrap=1              with panel: everything sits in one page-sized position:fixed wrapper
+const q = new URLSearchParams(location.search);
+const n = Number(q.get("n") || 1200);
+const color = (i) => `rgb(${i % 200}, ${30 + 20 * Math.floor(i / 200)}, 100)`;
+function bands(parent) {
+  for (let i = 0; i < n; i++) {
+    if (q.get("sub") && i === Number(q.get("sub"))) {
+      const s = document.createElement("div"); s.id = "sub"; parent.appendChild(s);
+    }
+    const d = document.createElement("div");
+    d.className = "band";
+    d.style.background = color(i);
+    parent.appendChild(d);
+  }
+  if (q.get("wide")) { const w = document.createElement("div"); w.className = "wide"; parent.appendChild(w); }
+}
+if (q.get("panel")) {
+  const h = Number(q.get("panel"));
+  document.documentElement.style.overflow = "hidden";
+  document.body.style.cssText = "height:100vh;display:flex;flex-direction:column;overflow:hidden";
+  const header = document.createElement("div");
+  header.id = "header"; header.style.height = h + "px"; header.style.flex = "none";
+  const panel = document.createElement("div");
+  panel.id = "panel"; panel.style.cssText = "flex:1;overflow-y:auto;min-height:0";
+  if (q.get("wrap")) {
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "position:fixed;inset:0;display:flex;flex-direction:column";
+    wrap.append(header, panel);
+    document.body.append(wrap);
+  } else {
+    document.body.append(header, panel);
+  }
+  bands(panel);
+  if (q.get("collapse")) {
+    panel.addEventListener("scroll", () => {
+      header.style.height = (panel.scrollTop > 0 ? Number(q.get("collapse")) : h) + "px";
+    });
+  }
+} else {
+  if (q.get("sticky")) {
+    const header = document.createElement("div");
+    header.id = "header";
+    header.style.cssText = `position:sticky;top:0;height:${q.get("sticky")}px;z-index:5`;
+    document.body.appendChild(header);
+  }
+  bands(document.body);
+}
+if (q.get("reveal")) {
+  const bar = document.createElement("div");
+  bar.id = "header";
+  bar.style.cssText = `position:fixed;top:0;left:0;right:0;height:${q.get("reveal")}px;display:none`;
+  document.body.appendChild(bar);
+  addEventListener("scroll", () => { bar.style.display = scrollY > 300 ? "block" : "none"; });
+}
+if (q.get("banner")) {
+  setTimeout(() => { const b = document.createElement("div"); b.id = "banner"; document.body.appendChild(b); }, Number(q.get("banner")));
+}
+</script>
+</body>
+</html>
