@@ -1,5 +1,6 @@
 import { isHttpUrl } from '../classify';
-import { emptyStats, type ExtractStats, type SiteVideo } from './types';
+import { adapterNamed } from './registry';
+import { emptyStats, type ExtractStats, type Position, type SiteVideo } from './types';
 
 /**
  * Site reports come from the page world, which the page controls (anyone
@@ -27,16 +28,25 @@ function list<T>(value: unknown, max: number, read: (item: unknown) => T | undef
     .filter((item): item is T => item !== undefined);
 }
 
+function position(value: unknown): Position | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { index, count } = value as Record<string, unknown>;
+  if (typeof index !== 'number' || typeof count !== 'number') return undefined;
+  const valid = Number.isInteger(index) && Number.isInteger(count) && index >= 1 && index <= count && count <= 100;
+  return valid ? { index, count } : undefined;
+}
+
 export function validateSiteVideos(items: unknown): SiteVideo[] {
   return list(items, LIMITS.videos, (item): SiteVideo | undefined => {
     if (!item || typeof item !== 'object') return undefined;
     const v = item as Record<string, unknown>;
     const id = text(v.id, 100);
-    if (v.site !== 'facebook' || !id) return undefined;
+    const adapter = adapterNamed(v.site);
+    if (!adapter || !id) return undefined;
     const published = text(v.publishedAt, 40);
     const postUrl = url(v.postUrl);
     const video: SiteVideo = {
-      site: 'facebook',
+      site: adapter.name,
       id,
       kind: v.kind === 'reel' || v.kind === 'story' ? v.kind : 'video',
       dashManifests: list(v.dashManifests, LIMITS.manifests, (m) =>
@@ -54,10 +64,12 @@ export function validateSiteVideos(items: unknown): SiteVideo[] {
       author: text(v.author, 200),
       caption: text(v.caption, 2000),
       publishedAt: published && !Number.isNaN(Date.parse(published)) ? new Date(published).toISOString() : undefined,
-      postUrl: postUrl && /^https:\/\/([a-z0-9-]+\.)*facebook\.com\//.test(postUrl) ? postUrl : undefined,
+      // Post links must point at the site the video came from.
+      postUrl: postUrl && postUrl.startsWith('https://') && adapter.host.test(new URL(postUrl).hostname) ? postUrl : undefined,
       duration: positive(v.duration),
       width: positive(v.width),
       height: positive(v.height),
+      position: position(v.position),
     };
     const playable = video.dashManifests.length + video.dashUrls.length + video.hlsUrls.length + video.files.length;
     return playable > 0 ? video : undefined;

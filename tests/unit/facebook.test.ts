@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FACEBOOK_HINT, findFacebookVideos, mergeVideos, parseResponseText } from '../../src/lib/sites/facebook';
+import { FACEBOOK_HINT, findFacebookVideos } from '../../src/lib/sites/facebook';
+import { mergeVideos, parseResponseText } from '../../src/lib/sites/json';
 import { emptyStats } from '../../src/lib/sites/types';
 import { inspectStream, planStream } from '../../src/lib/streams/inspect';
 import {
@@ -25,7 +26,7 @@ describe('parseResponseText', () => {
 
   it('counts broken documents that mentioned video fields', () => {
     const stats = emptyStats();
-    expect(parseResponseText('{"ok":1}\n{"playable_url": broken', stats)).toEqual([{ ok: 1 }]);
+    expect(parseResponseText('{"ok":1}\n{"playable_url": broken', stats, FACEBOOK_HINT)).toEqual([{ ok: 1 }]);
     expect(stats.parseErrors).toBe(1);
   });
 });

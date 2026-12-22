@@ -7,7 +7,7 @@ import type { DetectionSource, MediaCandidate } from './types';
 export interface Sidecar {
   schemaVersion: 1;
   site: string;
-  /** 'video', 'reel' or 'story' for site videos (Facebook); 'page' for anything else. */
+  /** 'video', 'reel' or 'story' for site videos (Facebook, Instagram); 'page' for anything else. */
   kind: string;
   postUrl: string | null;
   author: string | null;

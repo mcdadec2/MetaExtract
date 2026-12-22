@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize, resolve } from 'node:path';
-import { startFakeFacebook, type FakeFacebook } from './fake-facebook';
+import { startFakeSites, type FakeSites } from './fake-sites';
 
 const EXTENSION_PATH = resolve('.output/chrome-mv3');
 const SITE_ROOT = resolve('tests/e2e/site');
@@ -78,11 +78,11 @@ function startServer(seen: SeenRequest[]): Promise<Server> {
 
 export const test = base.extend<
   { context: BrowserContext; serviceWorker: Worker; extensionId: string; downloadsDir: string },
-  { site: string; seenRequests: SeenRequest[]; facebook: FakeFacebook }
+  { site: string; seenRequests: SeenRequest[]; fakeSites: FakeSites }
 >({
-  facebook: [
+  fakeSites: [
     async ({}, use) => {
-      const fake = await startFakeFacebook();
+      const fake = await startFakeSites();
       await use(fake);
       fake.server.close();
     },
@@ -100,7 +100,7 @@ export const test = base.extend<
   downloadsDir: async ({}, use) => {
     await use(mkdtempSync(join(tmpdir(), 'metaextract-downloads-')));
   },
-  context: async ({ downloadsDir, facebook }, use) => {
+  context: async ({ downloadsDir, fakeSites }, use) => {
     // Chrome's own download handling, not Playwright's: Playwright (and any
     // DevTools download override) ignores the filename an extension asks for.
     const userDataDir = mkdtempSync(join(tmpdir(), 'metaextract-profile-'));
@@ -114,8 +114,8 @@ export const test = base.extend<
       args: [
         `--disable-extensions-except=${EXTENSION_PATH}`,
         `--load-extension=${EXTENSION_PATH}`,
-        // www.facebook.com and *.fbcdn.net go to the local fake (see fake-facebook.ts).
-        ...facebook.chromeArgs,
+        // Facebook, Instagram and their CDNs go to the local fake (see fake-sites.ts).
+        ...fakeSites.chromeArgs,
       ],
     });
     const cdp = await context.newCDPSession(context.pages()[0] ?? (await context.newPage()));

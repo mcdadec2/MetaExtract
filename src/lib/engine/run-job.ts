@@ -24,7 +24,7 @@ export interface StreamJobSpec {
   kind: StreamKind | 'file';
   manifestUrl: string;
   renditionId: string;
-  /** The manifest itself, when the page had it inline (Facebook); then `manifestUrl` isn't fetched. */
+  /** The manifest itself, when the page had it inline (Facebook, Instagram); then `manifestUrl` isn't fetched. */
   manifestText?: string;
 }
 

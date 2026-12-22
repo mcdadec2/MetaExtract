@@ -4,7 +4,7 @@ import { SITE_CHANNEL, type SiteMessage } from '../lib/sites/channel';
 
 /** Passes what the page-world script found to the background, which validates it. */
 export default defineContentScript({
-  matches: ['*://*.facebook.com/*'],
+  matches: ['*://*.facebook.com/*', '*://*.instagram.com/*'],
   runAt: 'document_start',
   allFrames: true,
   main(ctx) {

@@ -2,7 +2,7 @@ import type { Job } from '../jobs';
 import type { MediaCandidate } from '../types';
 import type { ExtractStats } from './types';
 
-/** Facebook CDN traffic seen in a tab, by what it looked like. */
+/** Facebook/Instagram CDN traffic seen in a tab, by what it looked like. */
 export interface NetworkCounts {
   /** Byte-range pieces (bytestart/byteend): what Facebook's player fetches. */
   rangePieces: number;
@@ -28,7 +28,7 @@ export function genericPath(url: string | undefined): string | undefined {
 }
 
 /**
- * What the user can paste into a bug report: what the Facebook adapter
+ * What the user can paste into a bug report: what the site adapter
  * found and how downloads went. It leaves out URLs, names, captions and
  * anything else from the user's feed.
  */
@@ -49,7 +49,7 @@ export function buildReport(input: {
       browser: input.browser,
       page: { host, path: genericPath(input.pageUrl) },
       adapter: input.stats ?? 'no data from the page script (is the page fully loaded?)',
-      facebookCdnRequests: input.network ?? emptyNetworkCounts(),
+      cdnRequests: input.network ?? emptyNetworkCounts(),
       found: input.candidates.map((c) => ({
         source: c.source,
         kind: c.kind,

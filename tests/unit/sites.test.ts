@@ -13,7 +13,7 @@ import { buildReport, genericPath } from '../../src/lib/sites/report';
 import { emptyStats, type SiteVideo } from '../../src/lib/sites/types';
 import { validateSiteVideos, validateStats } from '../../src/lib/sites/validate';
 import { cdnUrl, feedDocument, liveResponse, reelResponse, storyResponse } from '../fixtures/facebook';
-import { parseResponseText } from '../../src/lib/sites/facebook';
+import { parseResponseText } from '../../src/lib/sites/json';
 
 const CDN = 'https://video-lhr8-1.xx.fbcdn.net';
 const PAGE = 'https://www.facebook.com/';

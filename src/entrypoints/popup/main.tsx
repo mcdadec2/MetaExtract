@@ -6,6 +6,8 @@ import { estimateSize, formatBytes, formatDuration } from '../../lib/format';
 import { sendRequest, type BackgroundEvent } from '../../lib/messages';
 import { openDownloadsPanel } from '../../lib/side-panel';
 import { displayTitle } from '../../lib/sites/candidate';
+import { adapterForHost } from '../../lib/sites/registry';
+import { SITE_LABEL } from '../../lib/sites/types';
 import { BLOCK_MESSAGES } from '../../lib/streams/types';
 import type { MediaCandidate } from '../../lib/types';
 import './style.css';
@@ -49,9 +51,10 @@ async function targetTab(): Promise<Target> {
   return { tabId: param ? Number(param) : tab?.id, windowId: tab?.windowId, url: tab?.url };
 }
 
-function isFacebook(url: string | undefined): boolean {
+/** Facebook and Instagram pages get the diagnostic report. */
+function hasSiteAdapter(url: string | undefined): boolean {
   try {
-    return /(^|\.)facebook\.com$/.test(new URL(url ?? '').hostname);
+    return adapterForHost(new URL(url ?? '').hostname) !== undefined;
   } catch {
     return false;
   }
@@ -95,7 +98,7 @@ function MediaRow({ item, tabId, windowId }: { item: MediaCandidate; tabId: numb
           {displayTitle(item) ?? displayName(item.url)}
         </div>
         <div class="meta">
-          <span class="chip">{item.site ? `Facebook ${item.site.kind}` : KIND_LABEL[item.kind]}</span>
+          <span class="chip">{item.site ? `${SITE_LABEL[item.site.name]} ${item.site.kind}` : KIND_LABEL[item.kind]}</span>
           {item.site?.author && <span>{item.site.author}</span>}
           <span>{size === undefined ? 'size unknown' : `${isStream && !isFile ? '~' : ''}${formatBytes(size)}`}</span>
           {duration && <span>{duration}</span>}
@@ -139,7 +142,7 @@ function MediaRow({ item, tabId, windowId }: { item: MediaCandidate; tabId: numb
 }
 
 /**
- * On Facebook, a report of what the extension found, to paste into a bug
+ * On Facebook and Instagram, a report of what the extension found, to paste into a bug
  * report. It holds no URLs, names or captions (see lib/sites/report.ts).
  */
 function DiagnosticReport({ tabId }: { tabId: number }) {
@@ -214,7 +217,7 @@ function App() {
           ))}
         </ul>
       )}
-      {tabId !== undefined && isFacebook(target?.url) && <DiagnosticReport tabId={tabId} />}
+      {tabId !== undefined && hasSiteAdapter(target?.url) && <DiagnosticReport tabId={tabId} />}
     </main>
   );
 }

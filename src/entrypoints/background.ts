@@ -24,6 +24,7 @@ import {
   mergeSiteCandidate,
   playableDefault,
 } from '../lib/sites/candidate';
+import { SITE_CDN } from '../lib/sites/registry';
 import { buildReport, emptyNetworkCounts, type NetworkCounts } from '../lib/sites/report';
 import type { ExtractStats } from '../lib/sites/types';
 import { validateSiteVideos, validateStats } from '../lib/sites/validate';
@@ -107,8 +108,8 @@ export default defineBackground(() => {
       if (store.clear(details.tabId)) changed(details.tabId);
     }
 
-    // For the diagnostic report: what Facebook's player fetched.
-    if (/(^|\.)fbcdn\.net$/.test(new URL(details.url).hostname) && details.type !== 'main_frame') {
+    // For the diagnostic report: what Facebook's or Instagram's player fetched.
+    if (SITE_CDN.test(new URL(details.url).hostname) && details.type !== 'main_frame') {
       const counts = networkCounts.get(details.tabId) ?? emptyNetworkCounts();
       if (isRangePiece(details.url)) counts.rangePieces++;
       else if (kind) counts.files++;

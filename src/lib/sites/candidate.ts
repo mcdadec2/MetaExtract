@@ -2,7 +2,7 @@ import { codecInfo, playbackWarning } from '../codecs';
 import { mediaId } from '../store';
 import type { Rendition } from '../streams/types';
 import type { MediaCandidate, SiteDetails, SiteFile } from '../types';
-import type { SiteVideo } from './types';
+import { SITE_LABEL, type SiteVideo } from './types';
 
 /** One popup entry per site video: its best stream, with single files as extra choices. */
 export function candidateFromSiteVideo(video: SiteVideo, pageUrl: string, pageTitle: string): MediaCandidate {
@@ -18,6 +18,7 @@ export function candidateFromSiteVideo(video: SiteVideo, pageUrl: string, pageTi
     duration: video.duration,
     width: video.width,
     height: video.height,
+    position: video.position,
   };
   const files = video.files.map((file) => ({ url: file.url, label: `${file.quality} · single MP4 file` }));
   const base = {
@@ -70,15 +71,22 @@ export function mergeSiteCandidate(existing: MediaCandidate, incoming: MediaCand
   return merged;
 }
 
-/** A short title for a video: its own title, else the caption's start, else who posted it. */
+/**
+ * A short title for a video: its own title, else the caption's start, else
+ * who posted it; with its place in a carousel or story tray ("(2/3)").
+ */
 export function displayTitle(candidate: MediaCandidate): string | undefined {
   const site = candidate.site;
   if (!site) return undefined;
-  if (site.title) return site.title;
   const caption = site.caption?.split('\n')[0]?.trim();
-  if (caption) return caption.length > 60 ? `${caption.slice(0, 60).replace(/\s+\S*$/, '')}…` : caption;
-  const kind = site.kind === 'video' ? 'video' : site.kind;
-  return site.author ? `${site.author} ${kind}` : `Facebook ${kind}`;
+  const base =
+    site.title ??
+    (caption
+      ? caption.length > 60
+        ? `${caption.slice(0, 60).replace(/\s+\S*$/, '')}…`
+        : caption
+      : `${site.author ?? SITE_LABEL[site.name]} ${site.kind}`);
+  return site.position ? `${base} (${site.position.index}/${site.position.count})` : base;
 }
 
 /** Single files as quality choices, labeled with their codec once probed ("HD · single MP4 file · H.264"). */

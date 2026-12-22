@@ -4,7 +4,7 @@ import { hasFfprobe, probe } from '../unit/media-check';
 import { expect, test } from './fixtures';
 import { openPopup, openSidePanel, tabIdFor, waitForSaved } from './helpers';
 
-// These pages are the local fake in fake-facebook.ts: Chrome resolves
+// These pages are the local fake in fake-sites.ts: Chrome resolves
 // www.facebook.com and *.fbcdn.net to it.
 
 test('saves a feed video from the page data, as one MP4 with post details', async ({
@@ -12,7 +12,7 @@ test('saves a feed video from the page data, as one MP4 with post details', asyn
   serviceWorker,
   extensionId,
   downloadsDir,
-  facebook,
+  fakeSites,
 }) => {
   test.skip(!hasFfprobe, 'needs ffmpeg to check the output');
   await page.goto('https://www.facebook.com/');
@@ -29,7 +29,7 @@ test('saves a feed video from the page data, as one MP4 with post details', asyn
     '180p · 448 kbps · AV1',
     'HD · single MP4 file · H.264',
   ]);
-  expect(facebook.cdnRequests.some((path) => path.includes('bytestart=0'))).toBe(true);
+  expect(fakeSites.cdnRequests.some((path) => path.includes('bytestart=0'))).toBe(true);
 
   await row.getByRole('button', { name: 'Download' }).click();
   const panel = await openSidePanel(page, extensionId);
@@ -148,7 +148,7 @@ test('copies a diagnostic report without URLs or names', async ({ page, serviceW
   expect(report).toMatchObject({
     page: { host: 'www.facebook.com', path: '/' },
     adapter: { videoNodes: 1, withDash: 1, withFiles: 1, documents: { page: 1 } },
-    facebookCdnRequests: { rangePieces: 1 },
+    cdnRequests: { rangePieces: 1 },
     found: [
       {
         source: 'site',

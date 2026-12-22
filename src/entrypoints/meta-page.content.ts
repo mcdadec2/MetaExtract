@@ -1,23 +1,28 @@
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { SITE_CHANNEL, type SiteMessage } from '../lib/sites/channel';
-import { FACEBOOK_HINT, findFacebookVideos, parseResponseText } from '../lib/sites/facebook';
+import { parseResponseText } from '../lib/sites/json';
+import { adapterForHost } from '../lib/sites/registry';
 import { emptyStats, type SiteVideo } from '../lib/sites/types';
 
 /**
- * Runs in Facebook's own page world (tier 1 of the detection plan). It reads
- * the video data Facebook already loaded, never making requests itself:
+ * Runs in Facebook's and Instagram's own page world (tier 1 of the
+ * detection plan). It reads the video data the site already loaded, never
+ * making requests itself:
  * - the JSON in the initial HTML (and JSON script tags added later);
- * - GraphQL and /ajax/ responses, by watching fetch and XMLHttpRequest.
+ * - the site's data responses (GraphQL, /ajax/, /api/v1/), by watching
+ *   fetch and XMLHttpRequest.
  *
  * Hooks call the original first, never throw into the page, and are
  * Proxies so they still look native to the page's own checks.
  */
 export default defineContentScript({
-  matches: ['*://*.facebook.com/*'],
+  matches: ['*://*.facebook.com/*', '*://*.instagram.com/*'],
   runAt: 'document_start',
   allFrames: true,
   world: 'MAIN',
   main() {
+    const adapter = adapterForHost(location.hostname);
+    if (!adapter) return;
     const stats = emptyStats();
     const sent = new Set<string>();
 
@@ -42,9 +47,9 @@ export default defineContentScript({
     };
 
     const scan = (text: string, source: string) => {
-      if (!FACEBOOK_HINT.test(text)) return;
+      if (!adapter.hint.test(text)) return;
       stats.documents[source] = (stats.documents[source] ?? 0) + 1;
-      const videos = parseResponseText(text, stats).flatMap((document) => findFacebookVideos(document, stats));
+      const videos = parseResponseText(text, stats, adapter.hint).flatMap((document) => adapter.find(document, stats));
       publish(videos);
     };
 
@@ -61,7 +66,7 @@ export default defineContentScript({
     const isDataRequest = (url: string) => {
       try {
         const { hostname, pathname } = new URL(url, location.href);
-        return /(^|\.)facebook\.com$/.test(hostname) && /^\/(api\/graphql|ajax)\//.test(pathname);
+        return adapter.host.test(hostname) && adapter.dataPath.test(pathname);
       } catch {
         return false;
       }

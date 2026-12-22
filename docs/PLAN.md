@@ -402,7 +402,7 @@ Each phase ends with something shippable and testable.
   MSE capture if the story adapter misses an item.
 - *Exit:* the Phase 0 fixtures pass as unit tests; manual smoke checklist
   passes on live FB/IG at best available quality with audio.
-- **Status: Facebook done; Instagram next.** Built without the Phase 0
+- **Status: done (Facebook, then Instagram).** Built without the Phase 0
   captures: the adapter follows yt-dlp's Facebook extractor (Relay
   prefetched data in `data-sjs` scripts; `videoDeliveryLegacyFields`,
   `videoDeliveryResponseFragment` → `dash_manifests` / `progressive_urls`),
@@ -426,6 +426,16 @@ Each phase ends with something shippable and testable.
   (or whose codec is unknown) become the default, labeled with their codec.
   A fragmented file is rewritten by the engine as a standard MP4 instead of
   being saved as it is.
+- Instagram: same page-world script and relay (one adapter per site,
+  chosen by host in `src/lib/sites/registry.ts`). Media items follow
+  yt-dlp's Instagram extractor (`video_versions[]`, `video_dash_manifest`,
+  `pk`, `user.username`, `caption.text`, `taken_at`; carousels in
+  `carousel_media[]`, stories in `reels[…].items[]`); `product_type`,
+  `code` and `expiring_at` only refine labels and links. Data sources: the
+  initial JSON, `/api/graphql`, `/graphql/query` and `/api/v1/…`. Carousel
+  and story items are numbered ("(2/3)"). Tested end to end against a local
+  fake of `www.instagram.com` and `*.cdninstagram.com` (post, carousel,
+  reels tab via fetch, story tray via XHR); not yet on the real site.
 
 **Phase 4: Universal fallbacks**
 - MSE capture with OPFS-backed buffering and explicit init-segment tracking.

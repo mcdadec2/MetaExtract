@@ -9,7 +9,7 @@ extensions, the architecture and the phased build plan.
 
 ## Status
 
-**Phases 1 and 2 are done.** It can:
+**Phases 1, 2 and 3 are done.** It can:
 
 - detect progressive video (MP4, WebM, …) from network traffic and from the
   page (`<video>`, `og:video`, JSON-LD), plus HLS and DASH manifests;
@@ -33,13 +33,17 @@ its best qualities only in VP9 or AV1, which QuickTime can't play; then the
 default choice is Facebook's single MP4 file (checked to be H.264), saved as
 a standard MP4, and the VP9/AV1 qualities stay available with a warning.
 
-If a Facebook video doesn't show up or won't save, open the popup on that
-page and click **Copy diagnostic report**, then paste it into your bug
-report. It describes what the extension found without any URLs, names or
-captions.
+**Instagram** (Phase 3, second half): posts, reels, carousel videos
+(numbered "(1/3)") and stories are read the same way, from the page's
+initial data and Instagram's GraphQL and `/api/v1/` responses, with the
+poster's username, caption, post time and link in the sidecar.
 
-Not yet: Instagram (rest of Phase 3) and recording `blob:` players
-(Phase 4).
+If a Facebook or Instagram video doesn't show up or won't save, open the
+popup on that page and click **Copy diagnostic report**, then paste it
+into your bug report. It describes what the extension found without any
+URLs, names or captions.
+
+Not yet: recording `blob:` players (Phase 4).
 
 ## Install (unpacked)
 

@@ -1,3 +1,4 @@
+import type { Position, SiteName } from './sites/types';
 import type { StreamBlock, StreamInfo } from './streams/types';
 
 /** How the media is delivered. */
@@ -21,7 +22,7 @@ export interface SiteFile {
 
 /** What a site adapter knows about a video, for titles, filenames and the sidecar. */
 export interface SiteDetails {
-  name: 'facebook';
+  name: SiteName;
   videoId: string;
   kind: 'video' | 'reel' | 'story';
   title?: string;
@@ -33,6 +34,8 @@ export interface SiteDetails {
   duration?: number;
   width?: number;
   height?: number;
+  /** Which item of a carousel or story tray. */
+  position?: Position;
 }
 
 export interface MediaCandidate {

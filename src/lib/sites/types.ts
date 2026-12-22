@@ -1,6 +1,17 @@
+export type SiteName = 'facebook' | 'instagram';
+
+export const SITE_LABEL: Record<SiteName, string> = { facebook: 'Facebook', instagram: 'Instagram' };
+
+/** Where a video sits among its siblings: a carousel post's items, a story tray. */
+export interface Position {
+  /** 1-based. */
+  index: number;
+  count: number;
+}
+
 /** A video a site adapter found in the page's own data (see docs/PLAN.md §4.1, tier 1). */
 export interface SiteVideo {
-  site: 'facebook';
+  site: SiteName;
   /** The site's id for the video; stable across feed, reel and story views. */
   id: string;
   kind: 'video' | 'reel' | 'story';
@@ -21,6 +32,7 @@ export interface SiteVideo {
   duration?: number;
   width?: number;
   height?: number;
+  position?: Position;
 }
 
 /** What an adapter saw, for the diagnostic report. Holds no URLs or text from the page. */
