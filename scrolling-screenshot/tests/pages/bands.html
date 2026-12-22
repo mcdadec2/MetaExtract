@@ -24,18 +24,33 @@
 //   sub=<band>          an in-content sticky sub-heading before that band
 //   reveal=<px>         a fixed header of that height that appears once scrolled past 300px
 //   wrap=1              with panel: everything sits in one page-sized position:fixed wrapper
+//   stickyw=<px>        with sticky: the header is only this wide, centred
+//   pe=1                with sticky: the header has pointer-events:none
+//   fixed=<px>          a fixed header of that height, always shown
+//   snap=<bands>        scroll-snap sections of that many bands (mandatory snapping)
+//   rev=1               with panel: a column-reverse panel (chat style), opening at the newest band
+//   modal=1             a full-screen dimmed overlay with a dialog, shown from the start
+//   shadowbanner=1      a fixed 50px bottom banner inside a closed shadow root
+//   idclash=1           an element with id="__scrollShot"
 const q = new URLSearchParams(location.search);
 const n = Number(q.get("n") || 1200);
 const color = (i) => `rgb(${i % 200}, ${30 + 20 * Math.floor(i / 200)}, 100)`;
 function bands(parent) {
+  const snap = Number(q.get("snap") || 0);
+  let section = parent;
   for (let i = 0; i < n; i++) {
+    if (snap && i % snap === 0) {
+      section = document.createElement("div");
+      section.style.scrollSnapAlign = "start";
+      parent.appendChild(section);
+    }
     if (q.get("sub") && i === Number(q.get("sub"))) {
       const s = document.createElement("div"); s.id = "sub"; parent.appendChild(s);
     }
     const d = document.createElement("div");
     d.className = "band";
     d.style.background = color(i);
-    parent.appendChild(d);
+    section.appendChild(d);
   }
   if (q.get("wide")) { const w = document.createElement("div"); w.className = "wide"; parent.appendChild(w); }
 }
@@ -47,6 +62,11 @@ if (q.get("panel")) {
   header.id = "header"; header.style.height = h + "px"; header.style.flex = "none";
   const panel = document.createElement("div");
   panel.id = "panel"; panel.style.cssText = "flex:1;overflow-y:auto;min-height:0";
+  if (q.get("rev")) {
+    // Visually top to bottom: bands 0..n-1 (the DOM order is reversed).
+    panel.style.display = "flex";
+    panel.style.flexDirection = "column-reverse";
+  }
   if (q.get("wrap")) {
     const wrap = document.createElement("div");
     wrap.style.cssText = "position:fixed;inset:0;display:flex;flex-direction:column";
@@ -55,7 +75,13 @@ if (q.get("panel")) {
   } else {
     document.body.append(header, panel);
   }
-  bands(panel);
+  if (q.get("rev")) {
+    const inner = document.createElement("div");
+    bands(inner);
+    panel.appendChild(inner);
+  } else {
+    bands(panel);
+  }
   if (q.get("collapse")) {
     panel.addEventListener("scroll", () => {
       header.style.height = (panel.scrollTop > 0 ? Number(q.get("collapse")) : h) + "px";
@@ -66,9 +92,35 @@ if (q.get("panel")) {
     const header = document.createElement("div");
     header.id = "header";
     header.style.cssText = `position:sticky;top:0;height:${q.get("sticky")}px;z-index:5`;
+    if (q.get("stickyw")) header.style.cssText += `;width:${q.get("stickyw")}px;margin:0 auto`;
+    if (q.get("pe")) header.style.pointerEvents = "none";
     document.body.appendChild(header);
   }
   bands(document.body);
+}
+if (q.get("snap")) document.documentElement.style.scrollSnapType = "y mandatory";
+if (q.get("fixed")) {
+  const bar = document.createElement("div");
+  bar.id = "header";
+  bar.style.cssText = `position:fixed;top:0;left:0;right:0;height:${q.get("fixed")}px`;
+  document.body.appendChild(bar);
+}
+if (q.get("modal")) {
+  const m = document.createElement("div");
+  m.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:9";
+  const dialog = document.createElement("div");
+  dialog.style.cssText = "width:300px;height:200px;background:#fff";
+  m.appendChild(dialog);
+  document.body.appendChild(m);
+}
+if (q.get("shadowbanner")) {
+  const host = document.createElement("div");
+  const root = host.attachShadow({ mode: "closed" });
+  root.innerHTML = '<div style="position:fixed;left:0;right:0;bottom:0;height:50px;background:rgb(0,255,0)"></div>';
+  document.body.appendChild(host);
+}
+if (q.get("idclash")) {
+  const d = document.createElement("div"); d.id = "__scrollShot"; d.hidden = true; document.body.appendChild(d);
 }
 if (q.get("reveal")) {
   const bar = document.createElement("div");

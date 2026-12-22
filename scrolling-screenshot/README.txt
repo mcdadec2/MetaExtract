@@ -14,7 +14,9 @@ Use
    Switching tabs, closing the tab, minimizing the window, resizing or zooming
    it, or the page going to a new address stops the capture and saves what
    it has; the .txt says why it stopped.
-3. "Stop and save" in the popup ends it early. The icon badge shows progress.
+3. "Stop and save" in the popup ends it early. The icon badge shows progress,
+   then OK (green), OK in amber if something went wrong but files were saved
+   (the .txt's "Error:" line says what), or ERR if nothing could be saved.
 4. Files land in Downloads/ScrollingScreenshots/:
      site_YYYY-MM-DD_HH-MM-SS.png  (the screenshot)
      site_YYYY-MM-DD_HH-MM-SS.txt  (URL, title, times, browser, screen, settings,

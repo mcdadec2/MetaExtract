@@ -135,6 +135,88 @@ test("page-sized fixed wrapper around a panel is not hidden (hide on)", { dpr: 1
   if (b.first !== 0 || b.last !== 899) throw new Error(`bands ${b.first}..${b.last}, expected 0..899`);
 });
 
+// --- cases from the review of 1.3.0
+
+test("tall sticky header (49% of the screen) hides nothing", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=900&sticky=300`, { settings: { hideFixed: false } });
+  const b = await bandsCheck(env, r, 1, { top: 300 });
+  if (b.first !== 0 || b.last !== 899) throw new Error(`bands ${b.first}..${b.last}, expected 0..899`);
+});
+
+test("narrow centred sticky header is left out of later screens", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=900&sticky=60&stickyw=280`, { settings: { hideFixed: true } });
+  // Check the column under the header (x = 500).
+  const b = await bandsCheck(env, r, 1, { x: 500, top: 60 });
+  if (b.first !== 0 || b.last !== 899) throw new Error(`bands ${b.first}..${b.last}, expected 0..899`);
+});
+
+test("sticky header with pointer-events:none is still found", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=900&sticky=60&pe=1`, { settings: { hideFixed: false } });
+  const b = await bandsCheck(env, r, 1, { top: 60 });
+  if (b.first !== 0 || b.last !== 899) throw new Error(`bands ${b.first}..${b.last}, expected 0..899`);
+});
+
+test("scroll-snap page with a fixed header: no rows skipped", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=900&snap=150&fixed=70`, { settings: { hideFixed: false } });
+  const b = await bandsCheck(env, r, 1, { top: 70 });
+  // Bands 0-17 sit under the fixed header at the top of the page itself.
+  if (b.first > 18 || b.last !== 899) throw new Error(`bands ${b.first}..${b.last}, expected 17..899`);
+});
+
+test("column-reverse chat panel is captured from the oldest message", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=900&panel=60&rev=1`, { settings: { hideFixed: false, startAtTop: true } });
+  const b = await bandsCheck(env, r, 1, { top: 60 });
+  if (b.first !== 0 || b.last !== 899) throw new Error(`bands ${b.first}..${b.last}, expected 0..899`);
+});
+
+test("full-screen modal overlay is hidden after the first screen (hide on)", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=900&modal=1`, { settings: { hideFixed: true } });
+  const b = await bandsCheck(env, r, 1, { top: 700 });
+  if (b.last !== 899) throw new Error(`last band ${b.last}, expected 899`);
+});
+
+test("banner inside a closed shadow root: hidden (hide on)", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=900&shadowbanner=1`, { settings: { hideFixed: true } });
+  const b = await bandsCheck(env, r, 1);
+  if (b.first !== 0 || b.last !== 899) throw new Error(`bands ${b.first}..${b.last}, expected 0..899`);
+});
+
+test("banner inside a closed shadow root: left out of all but the last screen (hide off)", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=900&shadowbanner=1`, { settings: { hideFixed: false } });
+  const png = expectOneCompletePng(r);
+  const img = await decodeColumns(env, png, [10]);
+  const res = checkBands(img.cols[0].filter(([r, g, b]) => !(r === 0 && g === 255 && b === 0)), 4);
+  // The last 12 bands sit under the banner at the end of the page itself.
+  if (res.problems.length || res.last < 886) throw new Error(`${res.problems.slice(0, 5).join("; ")} last=${res.last}`);
+});
+
+test("huge overlap setting with a tall header doesn't crawl", { dpr: 1 }, async (env, base) => {
+  const t0 = Date.now();
+  const r = await capture(env, `${base}/bands.html?n=900&sticky=150`, { settings: { hideFixed: false, scrollOverlap: 500 }, timeoutMs: 60000 });
+  const b = await bandsCheck(env, r, 1, { top: 150 });
+  if (b.last !== 899) throw new Error(`last band ${b.last}`);
+  if (Date.now() - t0 > 45000) throw new Error(`took ${Date.now() - t0}ms`);
+});
+
+test("an element with id=__scrollShot doesn't break the capture", { dpr: 1 }, async (env, base) => {
+  const r = await capture(env, `${base}/bands.html?n=300&idclash=1`, {});
+  expectOneCompletePng(r);
+});
+
+test("a cancelled image download still saves the .txt and reports it", { dpr: 1 }, async (env, base) => {
+  await env.sw.evaluate(() => {
+    let first = true;
+    chrome.downloads.onCreated.addListener((d) => { if (first) { first = false; chrome.downloads.cancel(d.id); } });
+  });
+  const r = await capture(env, `${base}/bands.html?n=300`, { settings: { folder: "" } });
+  // The cancel can lose the race with a small data URL; then everything saved.
+  if (pngs(r.files).every((f) => f.state === "complete")) return;
+  const txt = text(r.files, ".txt");
+  if (!txt) throw new Error("no .txt saved");
+  if (!/not saved/.test(line(txt, "Error") || "")) throw new Error(`.txt doesn't report it: ${line(txt, "Error")}`);
+  if (r.result.ok || !/image was not saved/.test(r.result.error)) throw new Error(`result: ${JSON.stringify(r.result)}`);
+});
+
 // --- robustness
 
 test("tab closed mid-capture: what was captured is still saved", { dpr: 1 }, async (env, base) => {

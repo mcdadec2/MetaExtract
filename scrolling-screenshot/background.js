@@ -17,7 +17,7 @@ const MIN_OVERLAP = 2;
 // How many past captures are kept in chrome.storage.local for bug reports.
 const HISTORY_SIZE = 20;
 
-const NAVIGATED = "the page navigated to a new address (saved what was captured)";
+const NAVIGATED = "the page navigated to a new address";
 
 let job = null; // the one capture that can run at a time
 let lastResult = null;
@@ -40,6 +40,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (job) {
       job.stopRequested = true;
       if (job.wake) job.wake();
+      if (job.abortSave) job.abortSave();
     }
     sendResponse({ ok: true });
     return false;
@@ -96,7 +97,7 @@ async function startCapture(tabId, windowId) {
   // Take the slot before the first await, so two quick clicks can't start
   // two captures.
   job = {
-    tabId, windowId, settings: { maxLength: 0 },
+    tabId, windowId, settings: { maxLength: 20000 },
     frames: [], log: [], coveredPx: 0, phase: "starting",
     stopRequested: false, startedAt: new Date(), lastCaptureAt: 0
   };
@@ -132,18 +133,22 @@ async function runCapture() {
   const { tabId, settings, page } = job;
   job.zoom = await chrome.tabs.getZoom(tabId).catch(() => null);
 
-  let stopReason = "";
+  let stopReason = "", cutShort = false;
+  job.gaps = [];
   try {
     await pause(settings.startAtTop ? settings.scrollDelay : 300);
     let state = await readState();
     job.start = state;
     const startPos = state.pos;
     const clip0Top = state.clip.top;
-    const overlap = Math.max(MIN_OVERLAP, settings.scrollOverlap);
+    let slowSteps = 0;
 
     while (true) {
       job.phase = "capturing";
       const blob = await captureScreen();
+      // The page could have navigated in the moment before the capture; then
+      // the screenshot shows the new page and must not be used.
+      if ((await inject(tabId, pageAlive, [])).lost) throw new Stop(NAVIGATED);
       // The first screen is kept whole. After that only the scrolling area
       // changes (the whole window, or the inner panel the page scrolls in),
       // minus any bar stuck to its top or bottom edge.
@@ -177,6 +182,10 @@ async function runCapture() {
       // top) overlaps the last clean row of this one, then give the page
       // time to load more content. Positions are scroll offsets, CSS px.
       job.phase = "waiting for page";
+      // The user's extra overlap may not eat the whole clean area, or each
+      // screen would move only a few px.
+      const clean = state.clip.height - state.topBar - state.bottomBar;
+      const overlap = Math.min(Math.max(MIN_OVERLAP, settings.scrollOverlap), Math.max(MIN_OVERLAP, clean - 50));
       const reach = state.pos + state.clip.height - state.bottomBar - overlap;
       const target = Math.max(state.pos + 50, reach - state.topBar);
       let next = await scrollAndRead(target, settings.scrollDelay);
@@ -197,10 +206,19 @@ async function runCapture() {
         if (back.pos <= state.pos + 0.5) break;
         next = back;
       }
+      // Still not lined up (a page that fights the scrolling): rows were
+      // skipped. Say so in the .txt rather than hide it.
+      const gap = next.pos + next.topBar - reach;
+      if (gap > 0.5) job.gaps.push({ after: job.frames.length, px: Math.round(gap) });
+      if (next.pos - state.pos < Math.max(8, state.clip.height * 0.05)) {
+        if (++slowSteps > 20) throw new Stop("the page scrolls too little per screen");
+      } else {
+        slowSteps = 0;
+      }
 
       const s0 = job.start;
       if (next.innerWidth !== s0.innerWidth || next.innerHeight !== s0.innerHeight || Math.abs(next.dpr - s0.dpr) > 0.001) {
-        throw new Stop("the window was resized or zoomed (saved what was captured)");
+        throw new Stop("the window was resized or zoomed");
       }
       state = next;
     }
@@ -210,8 +228,9 @@ async function runCapture() {
     } else {
       console.error(e);
       job.error = String(e.message || e);
-      stopReason = `${describeError(e)} (saved what was captured)`;
+      stopReason = describeError(e);
     }
+    cutShort = true;
   } finally {
     job.endState = await inject(tabId, pageRestore, [page.startPos]).catch(() => null);
   }
@@ -219,6 +238,7 @@ async function runCapture() {
   if (!job.frames.length) {
     throw new Error(job.error ? `Nothing was captured: ${job.error}` : `Nothing was captured (${stopReason}).`);
   }
+  if (cutShort) stopReason += " (saved what was captured)";
 
   job.phase = "saving";
   setBadge("...", "#1a73e8");
@@ -227,7 +247,8 @@ async function runCapture() {
     ok: true, files, stopReason, at: Date.now(), url: page.url, screens: job.frames.length,
     error: job.error || null, version: chrome.runtime.getManifest().version
   });
-  setBadge("OK", "#188038");
+  // Amber: saved, but something went wrong (see the .txt).
+  setBadge("OK", job.error ? "#e37400" : "#188038");
   setTimeout(() => { if (!job) setBadge(""); }, 5000);
 }
 
@@ -235,7 +256,7 @@ async function runCapture() {
 function describeError(e) {
   const m = String((e && e.message) || e);
   if (/No tab with id|tab was closed/i.test(m)) return "the tab was closed";
-  if (/Cannot access|cannot be scripted|Frame with ID \d+ (was removed|is showing error page)|error page/i.test(m)) {
+  if (/Cannot access|cannot be scripted|Frame with ID \d+ (was removed|is showing error page)|error page|'activeTab' permission/i.test(m)) {
     return "the page navigated away or can no longer be read";
   }
   return "error: " + m;
@@ -244,10 +265,10 @@ function describeError(e) {
 // Returns why the capture can't continue on this tab, or "".
 async function tabProblem() {
   const tab = await chrome.tabs.get(job.tabId).catch(() => null);
-  if (!tab) return "the tab was closed (saved what was captured)";
-  if (!tab.active || tab.windowId !== job.windowId) return "the tab was switched (saved what was captured)";
+  if (!tab) return "the tab was closed";
+  if (!tab.active || tab.windowId !== job.windowId) return "the tab was switched";
   const win = await chrome.windows.get(job.windowId).catch(() => null);
-  if (win && win.state === "minimized") return "the window was minimized (saved what was captured)";
+  if (win && win.state === "minimized") return "the window was minimized";
   return "";
 }
 
@@ -318,7 +339,7 @@ async function stitchAndSave(stopReason) {
 
   const folder = sanitizeFolder(settings.folder);
   const base = fileBase(page.url, job.startedAt);
-  const saved = [];
+  const saved = [], failed = [];
 
   for (let p = 0; p < partCount; p++) {
     const top = p * partHeight;
@@ -331,11 +352,14 @@ async function stitchAndSave(stopReason) {
       const f = frames[i];
       // Round the edges, not the sizes, and move every row by the same whole
       // number of device px, so neighbouring screens meet exactly.
+      // Where a bar was cut off, cut outward, so its anti-aliased edge row
+      // doesn't leave a line at the seam.
+      const cutTop = rows[i].top > f.top, cutBottom = rows[i].bottom < f.bottom;
       const sx = Math.round(f.left * scale);
-      const sy = Math.round(rows[i].top * scale);
+      const sy = cutTop ? Math.ceil(rows[i].top * scale - 0.01) : Math.round(rows[i].top * scale);
       const dy = sy + Math.round(f.shift * scale);
       let sw = Math.min(width, Math.round((f.left + f.width) * scale)) - sx;
-      let sh = Math.round(rows[i].bottom * scale) - sy;
+      let sh = (cutBottom ? Math.floor(rows[i].bottom * scale + 0.01) : Math.round(rows[i].bottom * scale)) - sy;
       if (dy + sh <= top || dy >= top + h || sw <= 0 || sh <= 0) continue;
       const bmp = await createImageBitmap(f.blob);
       sw = Math.min(sw, bmp.width - sx);
@@ -345,12 +369,29 @@ async function stitchAndSave(stopReason) {
     }
     const png = await canvas.convertToBlob({ type: "image/png" });
     const name = partCount > 1 ? `${base}_part${p + 1}.png` : `${base}.png`;
-    saved.push(await download(png, folder, name));
+    // One part failing (disk full, a cancelled Save As dialog) must not
+    // lose the others or the .txt.
+    try {
+      saved.push(await download(png, folder, name));
+    } catch (e) {
+      failed.push(`${name} (${e.message || e})`);
+    }
   }
+  const imagesSaved = saved.length;
+  if (failed.length) addError(`not saved: ${failed.join(", ")}`);
 
   const txt = buildMetadata({ stopReason, width, totalHeight, cssHeight, scale, measured, saved, partCount });
-  saved.push(await download(new Blob([txt], { type: "text/plain" }), folder, `${base}.txt`));
+  try {
+    saved.push(await download(new Blob([txt], { type: "text/plain" }), folder, `${base}.txt`));
+  } catch (e) {
+    addError(`not saved: ${base}.txt (${e.message || e})`);
+  }
+  if (!imagesSaved) throw new Error(`The image was not saved: ${failed.join(", ")}${saved.length ? ` (the .txt was: ${saved[0].path})` : ""}`);
   return saved.map((s) => s.path);
+}
+
+function addError(msg) {
+  job.error = job.error ? `${job.error}; ${msg}` : msg;
 }
 
 // Saves a blob and waits until Chrome has written it. Returns the name Chrome
@@ -358,21 +399,32 @@ async function stitchAndSave(stopReason) {
 async function download(blob, folder, name) {
   // Service workers have no URL.createObjectURL, so hand Chrome a data URL.
   const url = `data:${blob.type};base64,${await blobToBase64(blob)}`;
-  let id;
+  let item;
   if (folder && !job.folderRejected) {
+    let id;
     try {
       id = await startDownload(url, folder + name);
+      item = await downloadFinished(id);
     } catch (e) {
-      // Chrome rejects some folder names only at this point. Save into
-      // Downloads itself rather than lose the capture.
-      if (!/invalid filename/i.test(String(e.message))) throw e;
+      // A cancelled Save As dialog is the user's choice; don't ask again.
+      if (/USER_CANCELED/.test(String(e.message))) throw e;
+      // Chrome reports some folder problems when the download starts
+      // ("Invalid filename"), others only while writing (a file with the
+      // folder's name, a path too long). Save into Downloads itself rather
+      // than lose the capture.
       job.folderRejected = true;
+      if (id != null) chrome.downloads.erase({ id }).catch(() => {});
     }
   }
-  if (id == null) id = await startDownload(url, name);
-  const item = await downloadFinished(id);
+  if (!item) item = await downloadFinished(await startDownload(url, name));
+  const where = job.folderRejected ? "" : folder;
+  if (item.pending) {
+    // Still waiting on Chrome (an open Save As dialog?): it may yet rename it.
+    addError(`${name} was still being saved when the capture finished`);
+    return { name: `${name} (still saving)`, path: where + name, bytes: blob.size };
+  }
   const actual = item.filename.split(/[\\/]/).pop();
-  return { name: actual, path: (job.folderRejected ? "" : folder) + actual, bytes: item.fileSize > 0 ? item.fileSize : blob.size };
+  return { name: actual, path: where + actual, bytes: item.fileSize > 0 ? item.fileSize : blob.size };
 }
 
 function startDownload(url, filename) {
@@ -384,25 +436,33 @@ function startDownload(url, filename) {
   });
 }
 
+// Resolves with the finished download item, or { pending: true } if Chrome
+// hasn't finished within a minute or the user pressed Stop meanwhile (for
+// example while a Save As dialog is open), so the job never hangs.
 function downloadFinished(id) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
+      if (job && job.abortSave === abort) job.abortSave = null;
       chrome.downloads.onChanged.removeListener(onChanged);
       fn(value);
     };
+    const abort = () => finish(resolve, { pending: true });
+    const timer = setTimeout(abort, 60000);
     const check = async () => {
       const [item] = await chrome.downloads.search({ id });
-      if (!item) finish(reject, new Error("The download was removed before it finished."));
+      if (!item) finish(reject, new Error("the download was removed before it finished"));
       else if (item.state === "complete") finish(resolve, item);
-      else if (item.state === "interrupted") finish(reject, new Error(`Saving ${item.filename || "the file"} failed (${item.error || "interrupted"}).`));
+      else if (item.state === "interrupted") finish(reject, new Error(item.error || "interrupted"));
     };
-    const onChanged = (delta) => { if (delta.id === id && delta.state) check(); };
+    const onChanged = (delta) => { if (delta.id === id && delta.state) check().catch((e) => finish(reject, e)); };
     // Listen first: a small data URL can finish before search() returns.
     chrome.downloads.onChanged.addListener(onChanged);
-    check();
+    if (job) job.abortSave = abort;
+    check().catch((e) => finish(reject, e));
   });
 }
 
@@ -452,6 +512,7 @@ function buildMetadata({ stopReason, width, totalHeight, cssHeight, scale, measu
     `Image file(s): ${saved.map((s) => s.name).join(", ")}`,
     `Saved in: ${job.folderRejected ? "Downloads (Chrome refused the save folder name)" : "Downloads/" + sanitizeFolder(settings.folder)}`,
     `Fixed elements hidden: ${hidden ? `${hidden.hidden} (${hidden.keptLarge} page-sized ones left visible)` : "none (setting off)"}`,
+    `Rows skipped: ${job.gaps.length ? job.gaps.map((g) => `${g.px}px after screen ${g.after}`).join(", ") + " (the page would not scroll to the exact position needed)" : "none"}`,
     "",
     "[Browser]",
     `User agent: ${page.userAgent}`,
@@ -518,21 +579,35 @@ async function inject(tabId, func, args) {
 }
 
 // ---------------------------------------------------------------- page side
-// These functions are serialized and run inside the captured tab.
+// These functions are serialized and run inside the captured tab, in the
+// extension's isolated world. pagePrepare leaves its state, including the
+// helpers the others call, on window under a symbol: a string key could be
+// shadowed by an element id on the page (ids become window properties).
 
 function pagePrepare(startAtTop) {
+  const KEY = Symbol.for("scrollingScreenshot.state");
   const root = document.documentElement;
   const vw = window.innerWidth, vh = window.innerHeight;
+
+  // An earlier capture that never finished (the extension was reloaded part
+  // way) may have left the page changed.
+  if (window[KEY] && typeof window[KEY].restore === "function") window[KEY].restore();
+
   const instant = (el, top) =>
     (el || window).scrollTo({ top, left: el ? el.scrollLeft : window.scrollX, behavior: "instant" });
   const posOf = (el) => (el ? el.scrollTop : window.scrollY);
-  // Nudge by 1px and back to see whether something really scrolls.
+  // Nudge by 1px and back to see whether something really scrolls. Both
+  // ways: a column-reverse panel (chats) rests at 0 and scrolls to negative
+  // values.
   const canScroll = (el) => {
     const before = posOf(el);
-    instant(el, before > 0 ? before - 1 : before + 1);
-    const moved = posOf(el) !== before;
-    instant(el, before);
-    return moved;
+    for (const d of [1, -1]) {
+      instant(el, before + d);
+      const moved = posOf(el) !== before;
+      instant(el, before);
+      if (moved) return true;
+    }
+    return false;
   };
   const visibleArea = (el) => {
     const r = el.getBoundingClientRect();
@@ -541,14 +616,26 @@ function pagePrepare(startAtTop) {
     return w > 0 && h > 0 ? w * h : 0;
   };
   const scrollsY = (el) => /(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY);
-
-  // An earlier capture that never finished may have left elements hidden.
-  const old = window.__scrollShot;
-  if (old && old.hidden) {
-    for (const [h, v, p] of old.hidden) {
-      if (v) h.style.setProperty("visibility", v, p); else h.style.removeProperty("visibility");
+  // Shadow DOM: open and closed roots (the isolated world can see both).
+  const shadowOf = (e) => {
+    if (e.shadowRoot) return e.shadowRoot;
+    try { return chrome.dom.openOrClosedShadowRoot(e) || null; } catch (_) { return null; }
+  };
+  const parentOf = (e) => e.parentElement || (e.parentNode instanceof ShadowRoot ? e.parentNode.host : null);
+  const inside = (node, el) => {
+    for (let e = node; e; e = parentOf(e)) if (e === el) return true;
+    return false;
+  };
+  // The innermost element at a point, looking into shadow roots.
+  const descend = (e, x, y) => {
+    for (let i = 0; e && i < 16; i++) {
+      const r = shadowOf(e);
+      const inner = r && r.elementFromPoint(x, y);
+      if (!inner || inner === e) break;
+      e = inner;
     }
-  }
+    return e;
+  };
 
   // Many sites (web apps, some social feeds) lock the window and scroll an
   // inner panel instead. Find the biggest visible panel that scrolls.
@@ -566,30 +653,187 @@ function pagePrepare(startAtTop) {
     (!winScrolls || (winRange < vh / 2 && best.scrollHeight - best.clientHeight > winRange));
   const target = panelWins ? best : null;
 
-  // Feeds like LinkedIn re-render and can swap the panel for a new element
-  // mid-capture, so remember how to find it again: the same id, or else the
-  // biggest visible scrolling element with the same tag.
-  const targetId = target && target.id;
-  const targetTag = target && target.tagName;
-  const getTarget = function () {
-    if (!this.target || this.target.isConnected) return this.target;
-    let found = targetId ? document.getElementById(targetId) : null;
-    if (!found) {
-      let most = 0;
-      for (const el of document.getElementsByTagName(targetTag)) {
-        if (el.scrollHeight - el.clientHeight < 20 || !scrollsY(el)) continue;
-        const area = visibleArea(el);
-        if (area > most) { most = area; found = el; }
+  // Inline styles the capture overrides, restored afterwards: instant
+  // scrolling, and no scroll snapping (it would pull each screen away from
+  // the position asked for).
+  const overrides = [];
+  const force = (el, prop, value) => {
+    overrides.push([el, prop, el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)]);
+    el.style.setProperty(prop, value, "important");
+  };
+  const unsnap = (el) => { force(el, "scroll-behavior", "auto"); force(el, "scroll-snap-type", "none"); };
+  unsnap(root);
+  if (document.body) force(document.body, "scroll-snap-type", "none");
+  if (target) unsnap(target);
+
+  const st = {
+    target, hidden: [], done: new WeakSet(), large: new WeakSet(), keptLarge: 0,
+
+    // Feeds like LinkedIn re-render and can swap the panel for a new element
+    // mid-capture, so find it again: the same id, or else the biggest
+    // visible scrolling element with the same tag.
+    getTarget() {
+      if (!target || st.target.isConnected) return st.target;
+      let found = target.id ? document.getElementById(target.id) : null;
+      if (!found) {
+        let most = 0;
+        for (const el of document.getElementsByTagName(target.tagName)) {
+          if (el.scrollHeight - el.clientHeight < 20 || !scrollsY(el)) continue;
+          const area = visibleArea(el);
+          if (area > most) { most = area; found = el; }
+        }
       }
+      if (found && found !== st.target) { st.target = found; unsnap(found); }
+      return st.target;
+    },
+
+    // Where things are now: scroll position, the area that scrolls, and how
+    // much of it is covered by bars stuck to its top and bottom edges.
+    measure() {
+      // The viewport without scrollbars (quirks-mode pages report it on body).
+      const vp = document.compatMode === "BackCompat" && document.body ? document.body : root;
+      const w = Math.min(window.innerWidth, vp.clientWidth || window.innerWidth);
+      const h = Math.min(window.innerHeight, vp.clientHeight || window.innerHeight);
+      const el = st.getTarget();
+      let pos, clip, scrollHeight;
+      if (!el) {
+        pos = window.scrollY;
+        clip = { top: 0, left: 0, width: w, height: h };
+        scrollHeight = Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0);
+      } else {
+        // The panel's visible content box (no borders or scrollbar), kept inside the viewport.
+        const r = el.getBoundingClientRect();
+        const top = Math.max(0, r.top + el.clientTop), left = Math.max(0, r.left + el.clientLeft);
+        const bottom = Math.min(h, r.top + el.clientTop + el.clientHeight);
+        const right = Math.min(w, r.left + el.clientLeft + el.clientWidth);
+        pos = el.scrollTop;
+        clip = { top, left, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+        scrollHeight = el.scrollHeight;
+      }
+
+      // Bars stuck to the top or bottom edge (site headers, cookie bars,
+      // sticky table headings) cover page content, so later screens leave
+      // those rows out. Probe a few points along each edge for a fixed or
+      // sticky element, then just past it for another one stacked on it.
+      const barOf = (hit) => {
+        let found = null;
+        for (let e = hit; e && e !== root && e !== document.body; e = parentOf(e)) {
+          if (el && inside(el, e)) break; // the panel and what wraps it aren't bars
+          const p = getComputedStyle(e).position;
+          if (p === "fixed" || p === "sticky") found = e;
+        }
+        return found;
+      };
+      const xs = [0.05, 0.25, 0.5, 0.75, 0.95].map((f) => clip.left + clip.width * f);
+      const cover = (fromTop) => {
+        let c = 0;
+        for (let pass = 0; pass < 3; pass++) {
+          const y = fromTop ? clip.top + c + 1 : clip.top + clip.height - c - 1;
+          let reach = c;
+          for (const x of xs) {
+            for (const hit of document.elementsFromPoint(x, y)) {
+              const bar = barOf(descend(hit, x, y));
+              if (!bar) break; // page content is on top here
+              const r = bar.getBoundingClientRect();
+              // A page-sized layer is not a bar: look under it. Anything
+              // smaller counts, even a floating button: leaving out its rows
+              // only means a slightly shorter step.
+              if (r.height > clip.height * 0.5) continue;
+              reach = Math.max(reach, fromTop ? r.bottom - clip.top : clip.top + clip.height - r.top);
+              break;
+            }
+          }
+          // Stop at what fits rather than leave too little of the screen.
+          if (reach <= c || reach > clip.height * 0.6) break;
+          c = reach;
+        }
+        return c;
+      };
+      // Bars with pointer-events:none don't show up in hit tests; make
+      // everything hittable just while probing (no DOM change, no repaint).
+      const probe = new CSSStyleSheet();
+      probe.replaceSync("*{pointer-events:auto!important}");
+      const sheets = [...document.adoptedStyleSheets];
+      let topBar, bottomBar;
+      document.adoptedStyleSheets = [...sheets, probe];
+      try {
+        topBar = cover(true);
+        bottomBar = cover(false);
+      } finally {
+        document.adoptedStyleSheets = sheets;
+      }
+
+      return {
+        pos, clip, scrollHeight, topBar, bottomBar,
+        view: { width: w, height: h },
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        dpr: window.devicePixelRatio,
+        url: location.href
+      };
+    },
+
+    // Hides fixed elements (chat buttons, cookie bars, pop-ups) so they
+    // don't repeat down the image. Sticky elements stay: they are part of
+    // the content, and measure() leaves them out where they stick.
+    hideFixed() {
+      const el = st.getTarget();
+      const pageSized = 0.8 * window.innerWidth * window.innerHeight;
+      // A page-sized fixed layer is hidden only when it is an overlay on top
+      // of the page whose contents fit on screen (a modal and its backdrop).
+      // One behind the content, or one the page's content lives in, stays:
+      // hiding it could blank the page.
+      const isOverlay = (layer, r) => {
+        const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        if (!hit || !inside(descend(hit, cx, cy), layer)) return false;
+        if (layer.scrollHeight > layer.clientHeight + 1) return false;
+        for (const c of layer.children) {
+          const cr = c.getBoundingClientRect();
+          if (cr.top < r.top - 1 || cr.bottom > r.bottom + 1) return false;
+        }
+        return true;
+      };
+      const all = [];
+      const walk = (scope) => {
+        for (const e of scope.querySelectorAll("*")) {
+          all.push(e);
+          const sr = shadowOf(e);
+          if (sr) walk(sr);
+        }
+      };
+      walk(document);
+      for (const e of all) {
+        if (st.done.has(e) || e === root || e === document.body) continue;
+        // Never hide the panel being captured or anything wrapping it.
+        if (el && inside(el, e)) continue;
+        if (getComputedStyle(e).position !== "fixed") continue;
+        const r = e.getBoundingClientRect();
+        if (r.width * r.height >= pageSized && !isOverlay(e, r)) {
+          // Checked again next screen: a pop-up may open inside it later.
+          if (!st.large.has(e)) { st.large.add(e); st.keptLarge++; }
+          continue;
+        }
+        st.done.add(e);
+        st.hidden.push([e, e.style.getPropertyValue("visibility"), e.style.getPropertyPriority("visibility")]);
+        e.style.setProperty("visibility", "hidden", "important");
+      }
+      return { hidden: st.hidden.length, keptLarge: st.keptLarge };
+    },
+
+    // Puts back every inline style the capture changed.
+    restore() {
+      for (const [e, v, p] of st.hidden) {
+        if (v) e.style.setProperty("visibility", v, p); else e.style.removeProperty("visibility");
+      }
+      for (const [e, prop, v, p] of overrides.slice().reverse()) {
+        if (v) e.style.setProperty(prop, v, p); else e.style.removeProperty(prop);
+      }
+      delete window[KEY];
     }
-    if (found) this.target = found;
-    return this.target;
   };
-  window.__scrollShot = {
-    prevBehavior: [root.style.getPropertyValue("scroll-behavior"), root.style.getPropertyPriority("scroll-behavior")],
-    hidden: [], target, getTarget
-  };
-  root.style.setProperty("scroll-behavior", "auto", "important");
+  window[KEY] = st;
+
   const describe = (el) => {
     let d = el.tagName.toLowerCase();
     if (el.id) d += "#" + el.id;
@@ -617,83 +861,24 @@ function pagePrepare(startAtTop) {
     colorDepth: screen.colorDepth,
     online: navigator.onLine
   };
-  if (startAtTop) instant(target, 0);
+  // The browser clamps this to the real top, which is negative for a
+  // column-reverse panel.
+  if (startAtTop) instant(target, -1e9);
   return info;
 }
 
+// A new document has no capture state: the tab navigated.
+function pageAlive() {
+  return window[Symbol.for("scrollingScreenshot.state")] ? { ok: true } : { lost: true };
+}
+
 function pageScrollState() {
-  const st = window.__scrollShot;
-  // A new document has no capture state: the tab navigated.
-  if (!st) return { lost: true };
-  const root = document.documentElement;
-  // The viewport without scrollbars (quirks-mode pages report it on body).
-  const vp = document.compatMode === "BackCompat" && document.body ? document.body : root;
-  const vw = Math.min(window.innerWidth, vp.clientWidth || window.innerWidth);
-  const vh = Math.min(window.innerHeight, vp.clientHeight || window.innerHeight);
-  const el = st.getTarget();
-  let pos, clip, scrollHeight;
-  if (!el) {
-    pos = window.scrollY;
-    clip = { top: 0, left: 0, width: vw, height: vh };
-    scrollHeight = Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0);
-  } else {
-    // The panel's visible content box (no borders or scrollbar), kept inside the viewport.
-    const r = el.getBoundingClientRect();
-    const top = Math.max(0, r.top + el.clientTop), left = Math.max(0, r.left + el.clientLeft);
-    const bottom = Math.min(vh, r.top + el.clientTop + el.clientHeight);
-    const right = Math.min(vw, r.left + el.clientLeft + el.clientWidth);
-    pos = el.scrollTop;
-    clip = { top, left, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
-    scrollHeight = el.scrollHeight;
-  }
-
-  // Bars stuck to the top or bottom edge of the scrolling area (site headers,
-  // cookie bars, sticky table headings) cover page content, so later screens
-  // leave those rows out. Probe a few points along each edge for a fixed or
-  // sticky element, then look just past it for another one stacked on it.
-  const barOf = (hit) => {
-    let found = null;
-    for (let e = hit; e && e !== root && e !== document.body; e = e.parentElement) {
-      if (el && (e === el || e.contains(el))) break;
-      const p = getComputedStyle(e).position;
-      if (p === "fixed" || p === "sticky") found = e;
-    }
-    return found;
-  };
-  const xs = [0.05, 0.25, 0.5, 0.75, 0.95].map((f) => clip.left + clip.width * f);
-  const cover = (fromTop) => {
-    let c = 0;
-    for (let pass = 0; pass < 3; pass++) {
-      const y = fromTop ? clip.top + c + 1 : clip.top + clip.height - c - 1;
-      let reach = c;
-      for (const x of xs) {
-        const bar = barOf(document.elementFromPoint(x, y));
-        if (!bar) continue;
-        const r = bar.getBoundingClientRect();
-        // A floating button or a page-sized layer is not a bar.
-        if (r.width < clip.width * 0.3 || r.height > clip.height * 0.5) continue;
-        reach = Math.max(reach, fromTop ? r.bottom - clip.top : clip.top + clip.height - r.top);
-      }
-      if (reach <= c) break;
-      c = reach;
-    }
-    return Math.max(0, Math.min(c, clip.height * 0.4));
-  };
-
-  return {
-    pos, clip, scrollHeight,
-    topBar: cover(true),
-    bottomBar: cover(false),
-    view: { width: vw, height: vh },
-    innerWidth: window.innerWidth,
-    innerHeight: window.innerHeight,
-    dpr: window.devicePixelRatio,
-    url: location.href
-  };
+  const st = window[Symbol.for("scrollingScreenshot.state")];
+  return st ? st.measure() : { lost: true };
 }
 
 function pageScrollTo(y) {
-  const st = window.__scrollShot;
+  const st = window[Symbol.for("scrollingScreenshot.state")];
   if (!st) return { lost: true };
   const el = st.getTarget();
   if (el) el.scrollTo({ top: y, left: el.scrollLeft, behavior: "instant" });
@@ -701,44 +886,18 @@ function pageScrollTo(y) {
   return { ok: true };
 }
 
-// Hides fixed elements (chat buttons, cookie bars, pop-ups) so they don't
-// repeat down the image. Sticky elements stay: they are part of the content,
-// and pageScrollState already leaves them out where they stick to an edge.
 function pageHideFixed() {
-  const st = window.__scrollShot;
-  if (!st) return { lost: true };
-  const target = st.getTarget();
-  const pageSized = 0.8 * window.innerWidth * window.innerHeight;
-  st.done = st.done || new WeakSet();
-  st.keptLarge = st.keptLarge || 0;
-  for (const el of document.querySelectorAll("body *")) {
-    if (st.done.has(el)) continue;
-    // Never hide the panel being captured or anything wrapping it.
-    if (target && el.contains(target)) continue;
-    if (getComputedStyle(el).position !== "fixed") continue;
-    st.done.add(el);
-    // Hiding a page-sized fixed element can blank the whole page (some
-    // sites put all their content in one), so leave those alone.
-    const r = el.getBoundingClientRect();
-    if (r.width * r.height >= pageSized) { st.keptLarge++; continue; }
-    st.hidden.push([el, el.style.getPropertyValue("visibility"), el.style.getPropertyPriority("visibility")]);
-    el.style.setProperty("visibility", "hidden", "important");
-  }
-  return { hidden: st.hidden.length, keptLarge: st.keptLarge };
+  const st = window[Symbol.for("scrollingScreenshot.state")];
+  return st ? st.hideFixed() : { lost: true };
 }
 
 function pageRestore(startPos) {
-  const st = window.__scrollShot;
+  const st = window[Symbol.for("scrollingScreenshot.state")];
   const root = document.documentElement;
   const el = st && st.getTarget();
   const endHeight = el ? el.scrollHeight : Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0);
   if (st) {
-    for (const [h, v, p] of st.hidden) {
-      if (v) h.style.setProperty("visibility", v, p); else h.style.removeProperty("visibility");
-    }
-    const [v, p] = st.prevBehavior;
-    if (v) root.style.setProperty("scroll-behavior", v, p); else root.style.removeProperty("scroll-behavior");
-    delete window.__scrollShot;
+    st.restore();
     if (el) el.scrollTo({ top: startPos, left: el.scrollLeft, behavior: "instant" });
     else window.scrollTo({ top: startPos, left: window.scrollX, behavior: "instant" });
   }
